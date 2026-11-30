@@ -9,4 +9,7 @@
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\DataRootResolver.cs" Link="Shared\DataRootResolver.cs" />
+  </ItemGroup>
 </Project>

@@ -243,11 +243,33 @@ public sealed class RingBuffer<T>(int capacity)
 
 public static class BridgePaths
 {
-    /// <summary>Root for all per-user data. Overridable for tests / portable mode via AIBB_DATA_DIR.</summary>
-    public static string DataRoot =>
-        Environment.GetEnvironmentVariable("AIBB_DATA_DIR") is { Length: > 0 } d
-            ? d
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AiBrowserBridge");
+    /// <summary>Marker file next to the executables that switches on portable mode (data kept in a "data" folder beside them).</summary>
+    public const string PortableMarkerFile = Bridge.Shared.DataRootResolver.PortableMarkerFile;
+
+    /// <summary>Folder a portable build may ship a Fixed Version WebView2 runtime in.</summary>
+    public const string BundledWebView2Folder = "webview2";
+
+    /// <summary>
+    /// Root for all per-user data: AIBB_DATA_DIR, else &lt;app folder&gt;\data in portable mode, else %LOCALAPPDATA%\AiBrowserBridge.
+    /// Shared with bridge.exe (src/Shared/DataRootResolver.cs) so a CLI in the same folder finds its app.
+    /// </summary>
+    public static string DataRoot => Bridge.Shared.DataRootResolver.Current;
+
+    public static bool IsPortable => string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AIBB_DATA_DIR")) && IsPortableFolder(AppContext.BaseDirectory);
+
+    public static bool IsPortableFolder(string appFolder) => Bridge.Shared.DataRootResolver.IsPortableFolder(appFolder);
+
+    public static string ResolveDataRoot(string? dataDirVariable, string appFolder) => Bridge.Shared.DataRootResolver.Resolve(dataDirVariable, appFolder);
+
+    /// <summary>A Fixed Version WebView2 runtime shipped beside the app (portable builds), or null to use the installed Evergreen runtime.</summary>
+    public static string? BundledWebView2Runtime
+    {
+        get
+        {
+            var folder = Path.Combine(AppContext.BaseDirectory, BundledWebView2Folder);
+            return File.Exists(Path.Combine(folder, "msedgewebview2.exe")) ? folder : null;
+        }
+    }
 
     public static string DiscoveryFile => Path.Combine(DataRoot, "bridge.discovery.json");
     public static string ProfilesRoot => Path.Combine(DataRoot, "profiles");
@@ -277,7 +299,15 @@ public sealed record BuildInfo(string Version, string BuildNumber, string? Commi
         var meta = assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
             .OfType<System.Reflection.AssemblyMetadataAttribute>().ToDictionary(a => a.Key, a => a.Value);
         DateTime? built = null;
-        try { if (assembly.Location is { Length: > 0 } loc) built = File.GetLastWriteTimeUtc(loc); } catch (Exception) { }
+        try
+        {
+            // Single-file builds have no assembly path; the executable's own timestamp is the build time there.
+#pragma warning disable IL3000
+            var file = assembly.Location is { Length: > 0 } loc ? loc : Environment.ProcessPath;
+#pragma warning restore IL3000
+            if (file is not null) built = File.GetLastWriteTimeUtc(file);
+        }
+        catch (Exception) { }
         return new BuildInfo(version, meta.GetValueOrDefault("BuildNumber") ?? "0", commit, meta.GetValueOrDefault("LocalChanges") == "true", built);
     }
 

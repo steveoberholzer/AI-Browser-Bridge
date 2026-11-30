@@ -74,6 +74,9 @@ token fields. Use it for demos and tests. Never use live customer systems for au
 5. Try **Unrestricted…** (acknowledge the warning; the red banner appears) and **Restore Safety Gates**. Try the
    emergency stop (`Ctrl+Shift+X`). Open **Teach** and **Knowledge**, and see **Diagnostics > Audit** (Verify hash chain).
 
+**Portable:** `scripts\publish.ps1 -Portable -Zip` makes a no-install zip that keeps all its data in a `data`
+folder beside the executables. See [docs/packaging.md](docs/packaging.md#portable-edition).
+
 ## Connecting Claude Code and Codex
 
 Both use the same local CLI through their normal terminal permissions. No API key and no MCP server are needed.

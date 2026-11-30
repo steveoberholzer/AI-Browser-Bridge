@@ -218,8 +218,8 @@ public static class TokenStore
 {
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("AiBrowserBridge.AgentToken.v1");
 
-    public static string DataRoot => Environment.GetEnvironmentVariable("AIBB_DATA_DIR") is { Length: > 0 } d
-        ? d : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AiBrowserBridge");
+    /// <summary>Same resolution as the desktop app (env var, portable folder, %LOCALAPPDATA%).</summary>
+    public static string DataRoot => Bridge.Shared.DataRootResolver.Current;
 
     public static string Slot => Environment.GetEnvironmentVariable("AIBB_AGENT") is { Length: > 0 } s && s.All(c => char.IsLetterOrDigit(c) || c is '-' or '_') ? s : "default";
 

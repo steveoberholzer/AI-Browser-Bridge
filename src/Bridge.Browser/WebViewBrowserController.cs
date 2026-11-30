@@ -79,7 +79,7 @@ public sealed class WebViewBrowserController : IBrowserController
 
     public static string? RuntimeVersion()
     {
-        try { return CoreWebView2Environment.GetAvailableBrowserVersionString(); }
+        try { return CoreWebView2Environment.GetAvailableBrowserVersionString(BridgePaths.BundledWebView2Runtime); }
         catch (WebView2RuntimeNotFoundException) { return null; }
     }
 
@@ -116,7 +116,7 @@ public sealed class WebViewBrowserController : IBrowserController
         };
         try
         {
-            env = await CoreWebView2Environment.CreateAsync(null, ProfileDataFolder(profile.Id), options);
+            env = await CoreWebView2Environment.CreateAsync(BridgePaths.BundledWebView2Runtime, ProfileDataFolder(profile.Id), options);
         }
         catch (WebView2RuntimeNotFoundException ex)
         {

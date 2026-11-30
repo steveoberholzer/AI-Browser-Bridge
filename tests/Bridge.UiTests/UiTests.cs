@@ -446,6 +446,21 @@ public class OrgRestrictionTests
 public class CliTests
 {
     [Fact]
+    public void Cli_and_app_resolve_the_same_data_folder_including_portable_mode()
+    {
+        // bridge.exe has its own copy of the resolver (linked source); if they diverged, a portable CLI would talk to the wrong app.
+        Assert.Equal(Bridge.Core.Util.BridgePaths.DataRoot, TokenStore.DataRoot);
+        var app = Path.Combine(Path.GetTempPath(), "aibb-cli-portable-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(app);
+        try
+        {
+            File.WriteAllText(Path.Combine(app, Bridge.Core.Util.BridgePaths.PortableMarkerFile), "");
+            Assert.Equal(Path.Combine(app, "data"), Bridge.Core.Util.BridgePaths.ResolveDataRoot(null, app));
+        }
+        finally { Directory.Delete(app, true); }
+    }
+
+    [Fact]
     public void Arguments_parse_options_flags_and_positionals()
     {
         var a = new Args(["https://x", "--role", "button", "--name=Save", "--gone", "--index", "2"]);

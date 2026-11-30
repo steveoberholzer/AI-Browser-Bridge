@@ -18,7 +18,7 @@ public static class UserOnlyAcl
             security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, AccessControlType.Allow));
             new FileInfo(path).SetAccessControl(security);
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PrivilegeNotHeldException)
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PrivilegeNotHeldException or PlatformNotSupportedException or NotSupportedException or InvalidOperationException)
         {
             // Best effort: the per-user LocalAppData location is already user-only by default.
         }
@@ -37,6 +37,6 @@ public static class UserOnlyAcl
             security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
             new DirectoryInfo(path).SetAccessControl(security);
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PrivilegeNotHeldException) { }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PrivilegeNotHeldException or PlatformNotSupportedException or NotSupportedException or InvalidOperationException) { }
     }
 }

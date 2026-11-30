@@ -427,3 +427,26 @@ public class PairingTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => _t.Runtime.Agents.ApprovePairing(p.Id, AgentScopes.All, "op"));
     }
 }
+
+public class PortableModeTests
+{
+    [Fact]
+    public void Data_root_is_beside_the_app_when_the_portable_marker_exists_and_env_var_still_wins()
+    {
+        var app = Path.Combine(Path.GetTempPath(), "aibb-portable-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(app);
+        try
+        {
+            var localAppData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AiBrowserBridge");
+            Assert.Equal(localAppData, BridgePaths.ResolveDataRoot(null, app));
+            Assert.False(BridgePaths.IsPortableFolder(app));
+
+            File.WriteAllText(Path.Combine(app, BridgePaths.PortableMarkerFile), "");
+            Assert.True(BridgePaths.IsPortableFolder(app));
+            Assert.Equal(Path.Combine(app, "data"), BridgePaths.ResolveDataRoot(null, app));
+            Assert.Equal(Path.Combine(app, "data"), BridgePaths.ResolveDataRoot("", app));
+            Assert.Equal(@"D:\custom", BridgePaths.ResolveDataRoot(@"D:\custom", app));
+        }
+        finally { Directory.Delete(app, true); }
+    }
+}

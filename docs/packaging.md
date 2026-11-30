@@ -13,6 +13,43 @@ powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Zip
 Tested: the publish completes and both executables are produced. The published CLI runs (`bridge help`). A full
 installer, MSIX package and code signing are **not** produced by this repository (see below).
 
+## Portable edition
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\publish.ps1 -Portable -Zip
+```
+
+This produces `artifacts\AiBrowserBridge-portable-win-x64-<version>.zip` (about 97 MB). Unzip it anywhere and run
+`AiBrowserBridge.exe`. No install, no admin rights and no .NET are needed.
+
+- **Two single-file executables:** `AiBrowserBridge.exe` and `bridge.exe`. Their native libraries are extracted to
+  `%TEMP%\.net` on first start.
+- **`AiBrowserBridge.portable` marker.** With it, all data (profiles, browser sessions, knowledge, audit log, CLI
+  tokens, settings) lives in `.\data` beside the executables instead of `%LOCALAPPDATA%`. Delete the marker to go back.
+  `AIBB_DATA_DIR` still overrides both.
+- **Finding the right app.** The app and the CLI share one resolver (`src/Shared/DataRootResolver.cs`), so the
+  `bridge.exe` in the portable folder talks to the portable app, even when an installed copy is running too. Each
+  copy picks its own free port.
+- **`Bridge Shell.cmd`** opens PowerShell with that folder's `bridge` on PATH.
+- **`README-PORTABLE.md`** covers usage, moving the folder and security.
+- **Optional `-WebView2Runtime <folder>`:** copies an extracted Fixed Version WebView2 runtime into `.\webview2`. The
+  app then uses it instead of the installed Evergreen runtime. The script doesn't download it; get it from Microsoft.
+  It adds about 150 to 200 MB. This option is untested.
+
+Caveats:
+- Saved sign-ins (WebView2 cookies) and CLI tokens are DPAPI-protected for the Windows user and machine, so they
+  don't carry over to another PC or user. Profiles, knowledge and the audit log do.
+- On FAT/exFAT drives the user-only permissions can't be applied; the app carries on without them.
+- In portable mode `data\settings\org-restrictions.json` is under the user's control. It is guidance, not
+  enforcement.
+
+Tested:
+- Unzipped to a fresh folder and started while the regular build was also running: separate ports (9876 and 9877).
+- `data\` was created beside the executables.
+- The portable `bridge.exe` paired with the portable app, and its token was stored in `data\secrets`, not
+  `%LOCALAPPDATA%`.
+- The status bar shows "portable".
+
 ## Target machine requirements
 
 - Windows 10 1809+ or Windows 11, x64.

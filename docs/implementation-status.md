@@ -141,6 +141,16 @@ All of the earlier known gaps were fixed (see the table above). What remains is 
   1.2 s. The main window appears only after the API has started.
 - Version and build in the status bar.
 
+## Portable edition
+
+`scripts\publish.ps1 -Portable -Zip` builds a no-install zip that keeps its data beside the executables (see
+docs/packaging.md). Live check: the extracted zip ran next to the regular build, and the portable CLI paired with the
+portable app and stored its token in the portable folder.
+
+Live testing found a bug: `bridge.exe` had its own copy of the data-folder rule and talked to the *installed* app. It
+now shares one resolver with the app, and a test keeps the two in step. The bundled Fixed Version WebView2 option
+(`-WebView2Runtime`) is untested.
+
 ## Not tested
 
 - Codex CLI as the agent. The CLI is agent-neutral, and Claude Code drove it throughout development and the E2E

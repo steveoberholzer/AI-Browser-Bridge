@@ -49,6 +49,7 @@ public partial class App : Application
         if (WebViewBrowserController.RuntimeVersion() is null)
         {
             MessageBox.Show("The Microsoft Edge WebView2 Runtime is not installed.\n\nInstall the Evergreen WebView2 Runtime from Microsoft and start AI Browser Bridge again. " +
+                            "For a portable copy you can instead put a Fixed Version WebView2 runtime in the \"webview2\" folder next to AiBrowserBridge.exe. " +
                             "The bridge does not install system components itself.", "AI Browser Bridge", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(3);
             return;
@@ -59,7 +60,8 @@ public partial class App : Application
         UserOnlyAcl.ApplyToDirectory(BridgePaths.DataRoot);
         _logs = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Information).AddProvider(new FileLoggerProvider(BridgePaths.Logs, LogLevel.Information, settings.LogRetentionDays)));
         var log = _logs.CreateLogger("App");
-        log.LogInformation("Starting AI Browser Bridge {Version}; WebView2 {Runtime}", BuildInfo.Current.Display, WebViewBrowserController.RuntimeVersion());
+        log.LogInformation("Starting AI Browser Bridge {Version}; WebView2 {Runtime}; data {DataRoot}{Portable}", BuildInfo.Current.Display,
+            WebViewBrowserController.RuntimeVersion(), BridgePaths.DataRoot, BridgePaths.IsPortable ? " (portable)" : "");
         ApplyTheme(settings.Theme);
         // Dark title bars follow the theme for every window, including ones opened later.
         EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent, new RoutedEventHandler((s, _) =>
@@ -153,8 +155,8 @@ public partial class App : Application
         var vm = new MainViewModel(rt, browser, _api, recordings, settings, governance, activity, chat, teaching, knowledgeVm, agents, auditVm, ui, OperatorIdentity);
         vm.ThemeChanged += (_, _) => ApplyTheme(settings.Theme);
         vm.Diagnostics.EnvironmentInfo =
-            $"AI Browser Bridge {BuildInfo.Current.Display}\nWebView2 runtime {WebViewBrowserController.RuntimeVersion()}\n.NET {Environment.Version}\n" +
-            $"Data folder {BridgePaths.DataRoot}\nOrg restrictions file {OrgRestrictions.FilePath} ({(File.Exists(OrgRestrictions.FilePath) ? "present" : "absent: defaults")})";
+            $"AI Browser Bridge {BuildInfo.Current.Display}\nWebView2 runtime {WebViewBrowserController.RuntimeVersion()}{(BridgePaths.BundledWebView2Runtime is null ? "" : " (bundled)")}\n.NET {Environment.Version}\n" +
+            $"Data folder {BridgePaths.DataRoot}{(BridgePaths.IsPortable ? " (portable mode)" : "")}\nOrg restrictions file {OrgRestrictions.FilePath} ({(File.Exists(OrgRestrictions.FilePath) ? "present" : "absent: defaults")})";
         prompts.Notifier = vm.Notify;
         var lastState = RecordingState.Stopped;
         recordings.Changed += (_, _) =>

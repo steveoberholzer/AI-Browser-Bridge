@@ -56,7 +56,8 @@ public partial class MainWindow : Window
 
     /// <summary>Shown in the status bar, e.g. "v1.0.0 · build 3 (07ab2d7)".</summary>
     public string VersionText { get; } = $"v{Bridge.Core.Util.BuildInfo.Current.Version} · build {Bridge.Core.Util.BuildInfo.Current.BuildNumber}" +
-        (Bridge.Core.Util.BuildInfo.Current.Commit is { } c ? $" ({c}{(Bridge.Core.Util.BuildInfo.Current.LocalChanges ? "+" : "")})" : "");
+        (Bridge.Core.Util.BuildInfo.Current.Commit is { } c ? $" ({c}{(Bridge.Core.Util.BuildInfo.Current.LocalChanges ? "+" : "")})" : "") +
+        (Bridge.Core.Util.BridgePaths.IsPortable ? " · portable" : "");
 
     public void Initialise(MainViewModel vm, PolicyEditorViewModel policies)
     {
