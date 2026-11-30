@@ -1,0 +1,11 @@
+bin/
+obj/
+artifacts/
+TestResults/
+*.user
+.vs/
+*.db
+*.db-shm
+*.db-wal
+*.token
+secrets/

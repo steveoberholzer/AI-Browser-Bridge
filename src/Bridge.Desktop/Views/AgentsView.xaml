@@ -1,0 +1,51 @@
+<UserControl x:Class="Bridge.Desktop.Views.AgentsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="6">
+      <TextBlock Text="Pairing requests" Style="{StaticResource H2}" />
+      <TextBlock Style="{StaticResource Subtle}" Text="Approve only if the code matches the one shown in your agent's terminal. Untick scopes you do not want to grant. The token is shown only to the requesting client, once." />
+      <ItemsControl ItemsSource="{Binding Pairings}" AutomationProperties.AutomationId="PairingList">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Border Style="{StaticResource Card}" BorderBrush="{DynamicResource Accent}" BorderThickness="2">
+              <StackPanel>
+                <TextBlock Text="{Binding Header}" FontWeight="Bold" />
+                <WrapPanel>
+                  <CheckBox Content="browser:read" IsChecked="{Binding BrowserRead}" Margin="0,0,8,0" />
+                  <CheckBox Content="browser:act" IsChecked="{Binding BrowserAct}" Margin="0,0,8,0" />
+                  <CheckBox Content="operator" IsChecked="{Binding OperatorChat}" Margin="0,0,8,0" />
+                  <CheckBox Content="knowledge:read" IsChecked="{Binding KnowledgeRead}" Margin="0,0,8,0" />
+                  <CheckBox Content="knowledge:propose" IsChecked="{Binding KnowledgePropose}" Margin="0,0,8,0" />
+                  <CheckBox Content="recordings:read" IsChecked="{Binding RecordingsRead}" />
+                </WrapPanel>
+                <StackPanel Orientation="Horizontal">
+                  <Button Content="Approve pairing" Style="{StaticResource Primary}" Command="{Binding DataContext.ApprovePairingCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"
+                          AutomationProperties.AutomationId="ApprovePairingButton" />
+                  <Button Content="Reject" Command="{Binding DataContext.RejectPairingCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Text="{Binding Message}" Foreground="{DynamicResource Accent}" />
+      <TextBlock Text="Paired agents" Style="{StaticResource H2}" />
+      <ItemsControl ItemsSource="{Binding Agents}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Border Style="{StaticResource Card}">
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Revoke" Command="{Binding DataContext.RevokeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" />
+                <StackPanel>
+                  <TextBlock><Run Text="{Binding Name, Mode=OneWay}" FontWeight="Bold" /> · <Run Text="{Binding Status, Mode=OneWay}" /></TextBlock>
+                  <TextBlock Text="{Binding Scopes}" Style="{StaticResource Subtle}" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

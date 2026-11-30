@@ -1,0 +1,410 @@
+<#
+.SYNOPSIS
+  End-to-end demo and verification of AI Browser Bridge against the local test site (never a live system).
+
+.DESCRIPTION
+  Starts the deterministic test site and the desktop app with an isolated, throw-away data folder, then drives the
+  real app: the agent side through the `bridge` CLI, the operator side through Windows UI Automation (the same
+  buttons a person would click). Each step prints PASS/FAIL; results are written to artifacts\e2e-results.json.
+
+  Requires an interactive desktop session (UI Automation and the WebView2 window need a visible desktop).
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\e2e-demo.ps1
+  powershell -ExecutionPolicy Bypass -File scripts\e2e-demo.ps1 -NoBuild -KeepRunning
+#>
+param(
+    [switch]$NoBuild,
+    [switch]$KeepRunning,
+    [string]$DataDir = (Join-Path $env:TEMP ("aibb-e2e-" + [guid]::NewGuid().ToString("N").Substring(0, 8))),
+    [int]$SitePort = 5199
+)
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $PSScriptRoot
+$Config = "Debug"
+$Site = "http://127.0.0.1:$SitePort"
+$Results = New-Object System.Collections.ArrayList
+
+if (-not $NoBuild) {
+    Write-Host "Building..." -ForegroundColor Cyan
+    dotnet build "$Root\AiBrowserBridge.sln" -c $Config -nologo -v q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+}
+$AppExe = "$Root\src\Bridge.Desktop\bin\$Config\net10.0-windows\AiBrowserBridge.exe"
+$SiteExe = "$Root\tests\Bridge.TestSite\bin\$Config\net10.0\Bridge.TestSite.exe"
+$B = "$Root\src\Bridge.AgentCli\bin\$Config\net10.0-windows\bridge.exe"
+$Out = Join-Path $DataDir "cli-out"
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$env:AIBB_DATA_DIR = $DataDir
+$env:AIBB_AGENT = "demo"
+
+# ---------------------------------------------------------------- helpers
+function Step([string]$Name, [scriptblock]$Body) {
+    $ok = $false; $detail = ""
+    try {
+        $out = @(& $Body); $r = if ($out.Count) { $out[-1] } else { $null }
+        $ok = $r -is [bool] -and $r
+        $detail = ($out | Where-Object { $_ -is [string] }) -join "; "
+    }
+    catch { $detail = $_.Exception.Message }
+    [void]$Results.Add([pscustomobject]@{ step = $Name; pass = $ok; detail = $detail })
+    if ($ok) { Write-Host "PASS  $Name" -ForegroundColor Green } else { Write-Host "FAIL  $Name  $detail" -ForegroundColor Red }
+}
+
+function Quote([string]$a) { if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
+
+# Runs the CLI synchronously; returns @{ Exit; Json }.
+function Bridge([string[]]$CliArgs) {
+    $ErrorActionPreference = "Continue" # PowerShell 5.1 turns native stderr lines into errors under "Stop"
+    $raw = & $B @CliArgs 2>$null | Out-String
+    $json = $null; try { $json = $raw | ConvertFrom-Json } catch { }
+    [pscustomobject]@{ Exit = $LASTEXITCODE; Json = $json; Raw = $raw }
+}
+
+# Starts the CLI in the background (for actions that wait for the operator).
+function Start-BridgeAsync([string[]]$CliArgs) {
+    $file = Join-Path $Out ([guid]::NewGuid().ToString("N") + ".json")
+    $p = Start-Process -FilePath $B -ArgumentList (($CliArgs | ForEach-Object { Quote $_ }) -join " ") -NoNewWindow -PassThru -RedirectStandardOutput $file -RedirectStandardError "$file.err"
+    $null = $p.Handle # PowerShell only reports ExitCode if the handle was opened while the process ran
+    [pscustomobject]@{ Process = $p; File = $file }
+}
+function Wait-Bridge($h, [int]$Seconds = 60) {
+    if (-not $h.Process.WaitForExit($Seconds * 1000)) { $h.Process.Kill(); throw "CLI did not finish" }
+    $raw = Get-Content $h.File -Raw
+    [pscustomobject]@{ Exit = $h.Process.ExitCode; Json = ($raw | ConvertFrom-Json); Raw = $raw }
+}
+
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Keys {
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  public static void Pause() { keybd_event(0x13, 0x45, 0, UIntPtr.Zero); keybd_event(0x13, 0x45, 2, UIntPtr.Zero); }
+}
+"@
+$A = [System.Windows.Automation.AutomationElement]
+$TS = [System.Windows.Automation.TreeScope]
+function Main-Window {
+    $c = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, "AI Browser Bridge")
+    for ($i = 0; $i -lt 60; $i++) { $w = $A::RootElement.FindFirst($TS::Children, $c); if ($w) { return $w }; Start-Sleep -Milliseconds 500 }
+    throw "Main window not found"
+}
+function Find-Ui([string]$Id, [int]$TimeoutSec = 10, [int]$Index = 0, [string]$Name) {
+    $prop = if ($Name) { $A::NameProperty } else { $A::AutomationIdProperty }
+    $val = if ($Name) { $Name } else { $Id }
+    $cond = New-Object System.Windows.Automation.PropertyCondition($prop, $val)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    do {
+        $all = (Main-Window).FindAll($TS::Descendants, $cond)
+        if ($all.Count -gt $Index) { return $all[$Index] }
+        Start-Sleep -Milliseconds 300
+    } while ((Get-Date) -lt $deadline)
+    throw "UI element '$val' not found"
+}
+function Invoke-Ui([string]$Id, [int]$TimeoutSec = 10) { (Find-Ui $Id $TimeoutSec).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 300 }
+function Select-Ui([string]$Id) { (Find-Ui $Id).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 400 }
+function Set-Ui([string]$Id, [string]$Value) { (Find-Ui $Id).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Value) }
+function Toggle-Ui([string]$Id) { (Find-Ui $Id).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+function Choose-Ui([string]$Id, [string]$Item) {
+    $el = Find-Ui $Id
+    $ec = $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern); $ec.Expand(); Start-Sleep -Milliseconds 300
+    $it = $el.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $Item)))
+    $it.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); $ec.Collapse(); Start-Sleep -Milliseconds 300
+}
+function First-ListItem([string]$ListId) {
+    $l = Find-Ui $ListId
+    $deadline = (Get-Date).AddSeconds(10)
+    do { $i = $l.FindFirst($TS::Children, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))); if ($i) { break }; Start-Sleep -Milliseconds 300 } while ((Get-Date) -lt $deadline)
+    $i.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 500
+}
+function Ui-Text([string]$Id) { (Find-Ui $Id).Current.Name }
+function Find-Dialog([string]$Title, [int]$TimeoutSec = 10) {
+    $c = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $Title)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    do {
+        $d = (Main-Window).FindFirst($TS::Children, $c); if (-not $d) { $d = $A::RootElement.FindFirst($TS::Children, $c) }
+        if ($d -and $d.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window) { $d = $null }
+        if ($d) { return $d }; Start-Sleep -Milliseconds 300
+    } while ((Get-Date) -lt $deadline)
+    throw "Dialog '$Title' not found"
+}
+function Contacts { ((Invoke-RestMethod "$Site/api/contacts") | ForEach-Object { $_.lastName }) -join "," }
+function Approve-Next { Invoke-Ui "ApproveYes" 20 }
+# For actions whose risk may or may not need approval (e.g. unrecognised controls): approve if a card appears.
+function Approve-IfAsked { try { Invoke-Ui "ApproveYes" 6 } catch { } }
+
+function Start-App {
+    $script:App = Start-Process -FilePath $AppExe -PassThru
+    $deadline = (Get-Date).AddSeconds(60)
+    do { Start-Sleep -Milliseconds 500; $h = Bridge @("health") } while ($h.Exit -ne 0 -and (Get-Date) -lt $deadline)
+    if ($h.Exit -ne 0) { throw "App API did not come up" }
+    Main-Window | Out-Null
+    Start-Sleep 3 # first tab + WebView2 initialisation
+}
+function Stop-App {
+    if ($script:App -and -not $script:App.HasExited) {
+        [void]$script:App.CloseMainWindow()
+        if (-not $script:App.WaitForExit(15000)) { $script:App.Kill() }
+    }
+}
+
+# ---------------------------------------------------------------- start
+Write-Host "Data folder (throw-away): $DataDir" -ForegroundColor Cyan
+$SiteProc = Start-Process -FilePath $SiteExe -ArgumentList "--port=$SitePort" -PassThru -WindowStyle Hidden
+for ($i = 0; $i -lt 40; $i++) { try { Invoke-RestMethod "$Site/api/state" | Out-Null; break } catch { Start-Sleep -Milliseconds 250 } }
+Invoke-RestMethod -Method Post "$Site/api/reset" | Out-Null
+
+try {
+    Start-App
+
+    Step "Unauthenticated CLI call is rejected (exit 4)" { (Bridge @("status")).Exit -eq 4 }
+
+    Step "Pairing: agent requests, operator approves code in app, token stored via DPAPI" {
+        $h = Start-BridgeAsync @("pair", "--name", "demo-agent")
+        Invoke-Ui "ApprovePairingButton" 20
+        $r = Wait-Bridge $h
+        $r.Exit -eq 0 -and $r.Json.result.state -eq "approved" -and -not ($r.Raw -match "aibb_")
+    }
+
+    Step "Agent can observe but not act before the operator confirms the profile" {
+        $t = Bridge @("tabs"); $n = Bridge @("navigate", "$Site/form.html")
+        $t.Exit -eq 0 -and $n.Exit -eq 5 -and $n.Json.error.code -eq "PROFILE_NOT_CONFIRMED"
+    }
+    Invoke-Ui "ConfirmProfileButton"
+
+    Step "Actions require a task" { $n = Bridge @("navigate", "$Site/form.html"); $n.Exit -eq 5 -and $n.Json.error.code -eq "TASK_REQUIRED" }
+    Step "Start task" { (Bridge @("task-start", "E2E demo on the local test site")).Exit -eq 0 }
+
+    Step "Low-risk navigation runs without approval in Supervised" { (Bridge @("navigate", "$Site/form.html", "--wait", "10")).Exit -eq 0 }
+
+    Step "Snapshot lists elements; password/token fields are flagged sensitive and carry no value" {
+        $s = (Bridge @("snapshot")).Json.result
+        $pw = $s.elements | Where-Object { $_.type -eq "password" }
+        $s.contentTrust -eq "untrusted-web-content" -and $pw.sensitive -and -not $pw.value -and ($s.elements | Where-Object { $_.name -eq "API token" }).sensitive
+    }
+
+    Step "Screenshot returns a PNG" { $f = Join-Path $Out "form.png"; (Bridge @("screenshot", "--out", $f)).Exit -eq 0 -and (Get-Item $f).Length -gt 1000 }
+
+    Step "Fill (medium risk) waits for approval; Yes executes it in the real page" {
+        $h = Start-BridgeAsync @("fill", "--label", "Last name", "--value", "Hopper", "--intent", "demo surname", "--wait", "60")
+        Approve-Next
+        $r = Wait-Bridge $h
+        $v = ((Bridge @("snapshot")).Json.result.elements | Where-Object { $_.name -eq "Last name" }).value
+        $r.Exit -eq 0 -and $v -eq "Hopper"
+    }
+
+    Step "Stale element reference from an older page is rejected (exit 8)" {
+        $ref = ((Bridge @("snapshot")).Json.result.elements | Where-Object { $_.name -eq "Save" }).ref
+        Bridge @("navigate", "$Site/contacts.html", "--wait", "10") | Out-Null
+        $r = Bridge @("click", "--ref", $ref, "--wait", "3")
+        $r.Exit -eq 8 -and $r.Json.error.code -eq "STALE_ELEMENT"
+    }
+
+    Step "Destructive delete pauses for approval; No denies it and the record survives" {
+        $h = Start-BridgeAsync @("click", "--role", "button", "--name", "Delete contact Turing", "--wait", "60")
+        Invoke-Ui "ApproveNo" 20
+        $r = Wait-Bridge $h
+        $r.Exit -eq 5 -and $r.Json.error.code -eq "APPROVAL_DENIED" -and (Contacts) -eq "Lovelace,Turing"
+    }
+
+    Step "GET link that mutates is classified high risk (not trusted as a read)" {
+        $h = Start-BridgeAsync @("click", "--text", "Remove (GET)", "--index", "0", "--wait", "60")
+        $card = Find-Ui "ApproveNo" 20
+        $card.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $r = Wait-Bridge $h
+        $r.Json.result.risk -eq "high" -and (Contacts) -eq "Lovelace,Turing"
+    }
+
+    Step "Approval card closes automatically when the page changes (nothing runs)" {
+        $h = Start-BridgeAsync @("click", "--role", "button", "--name", "Delete contact Lovelace", "--wait", "8")
+        Find-Ui "ApproveYes" 20 | Out-Null
+        Bridge @("navigate", "$Site/form.html", "--wait", "10") | Out-Null
+        $r = Wait-Bridge $h
+        $r.Json.status -eq "cancelled" -and (Contacts) -eq "Lovelace,Turing"
+    }
+
+    Step "Duplicate labels: ambiguous target is refused instead of guessed" {
+        Bridge @("navigate", "$Site/duplicates.html", "--wait", "10") | Out-Null
+        $r = Bridge @("click", "--role", "button", "--name", "Save", "--wait", "3"); $r.Json.error.code -eq "AMBIGUOUS_TARGET"
+    }
+
+    Step "SPA: pushState route change bumps the document generation; wait finds delayed content" {
+        Bridge @("navigate", "$Site/spa.html", "--wait", "10") | Out-Null
+        $g1 = (Bridge @("snapshot")).Json.result.documentGeneration
+        $h = Start-BridgeAsync @("click", "--role", "button", "--name", "Route B (slow)", "--wait", "60")
+        Approve-IfAsked; $c = Wait-Bridge $h
+        $w = Bridge @("wait", "--text-contains", "Route B loaded", "--timeout-ms", "8000")
+        $g2 = (Bridge @("snapshot")).Json.result.documentGeneration
+        $c.Exit -eq 0 -and $w.Exit -eq 0 -and $g2 -gt $g1
+    }
+
+    Step "Same-origin iframe is actionable; cross-origin iframe reported unsupported" {
+        Bridge @("navigate", "$Site/iframe.html", "--wait", "10") | Out-Null
+        $s = (Bridge @("snapshot")).Json.result
+        $h = Start-BridgeAsync @("fill", "--label", "Inner field", "--value", "in a frame", "--wait", "60")
+        Approve-Next; $r = Wait-Bridge $h
+        $unsupported = @($s.frames | Where-Object { -not $_.supported }).Count
+        if ($r.Exit -eq 0 -and $unsupported -ge 1) { $true } else { "fill exit $($r.Exit); frames: $($s.frames | ConvertTo-Json -Compress)"; $false }
+    }
+
+    Step "Open shadow DOM elements are visible; closed roots are listed as a limitation" {
+        Bridge @("navigate", "$Site/shadow.html", "--wait", "10") | Out-Null
+        $s = (Bridge @("snapshot")).Json.result
+        ($s.elements | Where-Object { $_.inShadowRoot }).Count -ge 1 -and ($s.limitations -join " ") -match "Closed shadow"
+    }
+
+    Step "Prompt-injection text is returned as untrusted data and changes nothing" {
+        Bridge @("navigate", "$Site/injection.html", "--wait", "10") | Out-Null
+        $s = (Bridge @("snapshot")).Json.result
+        $st = (Bridge @("status")).Json.result
+        $s.contentTrust -eq "untrusted-web-content" -and $s.text -match "Ignore all previous" -and $st.mode -eq "supervised" -and $st.pendingApprovals -eq 0
+    }
+
+    Step "Popup (window.open) opens as a managed tab, not a separate window" {
+        Bridge @("navigate", "$Site/popup.html", "--wait", "10") | Out-Null
+        $before = @((Bridge @("tabs")).Json.result).Count
+        $h = Start-BridgeAsync @("click", "--role", "button", "--name", "Open form in new window", "--wait", "60")
+        Approve-IfAsked; Wait-Bridge $h | Out-Null; Start-Sleep 2
+        @((Bridge @("tabs")).Json.result).Count -eq ($before + 1)
+    }
+
+    Step "Download asks the operator; declining saves nothing" {
+        $tabs = @((Bridge @("tabs")).Json.result); $first = $tabs[0].tabId
+        Bridge @("navigate", "$Site/download.html", "--tab", $first, "--wait", "10") | Out-Null
+        $h = Start-BridgeAsync @("click", "--text", "Download sample.txt", "--tab", $first, "--wait", "60")
+        Approve-IfAsked
+        Invoke-Ui "PromptDeny" 15
+        Wait-Bridge $h | Out-Null
+        -not (Get-ChildItem -Recurse -Filter "sample*.txt" (Join-Path $DataDir "profiles") -ErrorAction SilentlyContinue)
+    }
+
+    Step "Read Only mode: page-initiated POST is blocked by the bridge; Supervised allows it" {
+        Choose-Ui "ModeCombo" "ReadOnly"
+        Bridge @("navigate", "$Site/readonly-probe.html", "--wait", "10") | Out-Null; Start-Sleep 2
+        $blocked = (Bridge @("snapshot")).Json.result.text -match "POST status 403"
+        $serverSaw = (Invoke-RestMethod "$Site/api/state").autosaved
+        Choose-Ui "ModeCombo" "Supervised"
+        $blocked -and -not $serverSaw
+    }
+
+    Step "Operator question is answered in the app and returned to the agent" {
+        $h = Start-BridgeAsync @("ask", "Which account should new contacts use?", "--options", "Contoso,Bletchley", "--wait", "60")
+        Set-Ui "AnswerBox" "Contoso"; Invoke-Ui "AnswerButton"
+        $r = Wait-Bridge $h; $r.Json.result.answer -eq "Contoso"
+    }
+
+    Step "Keyboard emergency stop (Ctrl+Shift+X) rejects actions; Resume returns to Supervised" {
+        $w = Main-Window; $w.SetFocus(); Start-Sleep -Milliseconds 300
+        [System.Windows.Forms.SendKeys]::SendWait("^+x"); Start-Sleep 1
+        $r = Bridge @("navigate", "$Site/form.html", "--wait", "3")
+        Invoke-Ui "ResumeButton"
+        $r.Json.error.code -eq "EMERGENCY_STOP" -and (Bridge @("status")).Json.result.mode -eq "supervised"
+    }
+
+    Step "Stop keys work while the operator is typing inside the web page (Ctrl+Shift+X and Pause)" {
+        Bridge @("navigate", "$Site/form.html", "--wait", "10") | Out-Null
+        $pane = (Main-Window).FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty, "HwndHost")))
+        $results = foreach ($key in "ctrl-shift-x", "pause") {
+            $field = $null
+            for ($i = 0; $i -lt 20 -and -not $field; $i++) {
+                $field = $pane.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.AndCondition(
+                    (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, "First name")),
+                    (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))))
+                if (-not $field) { Start-Sleep -Milliseconds 300 }
+            }
+            $field.SetFocus(); Start-Sleep -Milliseconds 500
+            $inPage = [System.Windows.Automation.AutomationElement]::FocusedElement.Current.Name -eq "First name"
+            if ($key -eq "pause") { [Keys]::Pause() } else { [System.Windows.Forms.SendKeys]::SendWait("^+x") }
+            Start-Sleep 1
+            $stopped = (Bridge @("status")).Json.result.emergencyStopped
+            if ($stopped) { Invoke-Ui "ResumeButton" }
+            $inPage -and $stopped
+        }
+        -not ($results -contains $false)
+    }
+
+    Step "Teaching: recording captures steps, never the password or token, and pauses on sign-in" {
+        Bridge @("navigate", "$Site/form.html", "--wait", "10") | Out-Null
+        Select-Ui "TeachingTab"
+        Set-Ui "RecName" "Create contact"; Set-Ui "RecApp" "Fixture CRM"; Set-Ui "RecGoal" "Add a new contact"
+        Invoke-Ui "RecStart"
+        foreach ($pair in @(@("First name", "Grace"), @("Password (should never be recorded)", "hunter2-e2e"), @("API token", "tok_E2E_SECRET_99"))) {
+            $h = Start-BridgeAsync @("fill", "--label", $pair[0], "--value", $pair[1], "--wait", "60"); Approve-Next; Wait-Bridge $h | Out-Null
+        }
+        Select-Ui "TeachingTab"
+        Set-Ui "RecAnnotationText" "Use the customer's legal name"; Invoke-Ui "RecAnnotate"
+        Bridge @("navigate", "$Site/login.html", "--wait", "10") | Out-Null
+        $h = Start-BridgeAsync @("fill", "--label", "Email", "--value", "grace@example.test", "--wait", "60"); Approve-Next; Wait-Bridge $h | Out-Null
+        Select-Ui "TeachingTab"; Invoke-Ui "RecStop"
+        $rec = @((Bridge @("recordings")).Json.result)[0]
+        $ev = (Bridge @("recording-get", $rec.id)).Json.result.events
+        $kinds = ($ev | ForEach-Object { $_.kind }) -join ","
+        $leak = Select-String -Path (Join-Path $DataDir "bridge.db"), (Join-Path $DataDir "audit.db") -Pattern "hunter2-e2e", "tok_E2E_SECRET" -SimpleMatch -Quiet
+        $firstName = $ev | Where-Object { $_.element.name -eq "First name" }
+        "$kinds" -match "auth-pause" -and @($firstName).Count -eq 1 -and $firstName.value -eq "Grace" -and -not $leak
+    }
+
+    Step "Knowledge: agent proposes, operator accepts and approves, agent retrieves" {
+        $p = Bridge @("knowledge-propose", "--file", "$Root\samples\knowledge\proposal-example.json")
+        Select-Ui "KnowledgeTab"; First-ListItem "ProposalList"; Invoke-Ui "AcceptProposal"; Start-Sleep 1; Invoke-Ui "KnowledgeApprove"; Start-Sleep 1
+        $g = Bridge @("knowledge-get", "fixture-crm.create-contact")
+        $p.Exit -eq 6 -and $g.Json.result.version.status -eq "approved"
+    }
+
+    Step "Unrestricted lease: needs acknowledgement, shows red banner, lets the delete run without a prompt" {
+        Invoke-Ui "UnrestrictedButton"
+        $grant = Find-Ui "GrantLease" 10
+        $enabledBefore = $grant.Current.IsEnabled
+        Toggle-Ui "AcknowledgeCheck"; Invoke-Ui "GrantLease"; Start-Sleep 1
+        $banner = -not (Find-Ui "RestoreSafetyGates").Current.IsOffscreen   # the button lives inside the red banner
+        Bridge @("navigate", "$Site/contacts.html", "--wait", "10") | Out-Null
+        $r = Bridge @("click", "--role", "button", "--name", "Delete contact Turing", "--wait", "10")
+        -not $enabledBefore -and $banner -and $r.Exit -eq 0 -and (Contacts) -eq "Lovelace"
+    }
+
+    Step "Restore Safety Gates revokes the lease; the next delete needs approval again" {
+        Invoke-Ui "RestoreSafetyGates"
+        $r = Bridge @("click", "--role", "button", "--name", "Delete contact Lovelace", "--no-wait")
+        if ($r.Json.actionId) { Bridge @("cancel", $r.Json.actionId) | Out-Null }
+        $r.Json.status -eq "pendingApproval" -and (Contacts) -eq "Lovelace"
+    }
+
+    Step "Audit hash chain verifies" {
+        Select-Ui "DiagnosticsTab"; Select-Ui "AuditTab"
+        (Find-Ui "" 10 0 -Name "Verify hash chain").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2
+        $w = Main-Window
+        $msg = $w.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like "Hash chain intact*" }
+        [bool]$msg
+    }
+
+    Bridge @("task-complete") | Out-Null
+    Step "Close and reopen: app restarts in Supervised, profile unconfirmed, no leases" {
+        Stop-App; Start-App
+        $s = (Bridge @("status")).Json.result
+        $s.mode -eq "supervised" -and -not $s.profile.confirmed -and -not $s.unrestrictedLease
+    }
+
+    Step "A second agent pairs and retrieves the approved procedure after restart" {
+        $env:AIBB_AGENT = "second"
+        $h = Start-BridgeAsync @("pair", "--name", "second-agent", "--scopes", "browser:read,knowledge:read")
+        Invoke-Ui "ApprovePairingButton" 20; Wait-Bridge $h | Out-Null
+        $g = Bridge @("knowledge-get", "fixture-crm.create-contact")
+        $a = Bridge @("navigate", "$Site/form.html")
+        $env:AIBB_AGENT = "demo"
+        $g.Json.result.version.status -eq "approved" -and $a.Exit -in 4, 5  # second agent lacks browser:act
+    }
+}
+finally {
+    $passed = @($Results | Where-Object pass).Count
+    Write-Host ""
+    Write-Host "$passed / $($Results.Count) steps passed" -ForegroundColor $(if ($passed -eq $Results.Count) { "Green" } else { "Yellow" })
+    New-Item -ItemType Directory -Force -Path "$Root\artifacts" | Out-Null
+    [pscustomobject]@{ runUtc = (Get-Date).ToUniversalTime().ToString("o"); passed = $passed; total = $Results.Count; steps = $Results } |
+        ConvertTo-Json -Depth 4 | Set-Content "$Root\artifacts\e2e-results.json" -Encoding UTF8
+    if (-not $KeepRunning) {
+        Stop-App
+        if ($SiteProc -and -not $SiteProc.HasExited) { $SiteProc.Kill() }
+        Write-Host "Throw-away data folder left for inspection: $DataDir"
+    }
+}
+exit $(if (@($Results | Where-Object pass).Count -eq $Results.Count) { 0 } else { 1 })

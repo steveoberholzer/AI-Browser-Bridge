@@ -1,0 +1,2060 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "AI Browser Bridge API",
+    "version": "1.0.0",
+    "description": "Loopback-only API for paired agents. Bearer token required except for health, openapi and pairing. Requests carrying Origin/Referer/Sec-Fetch-* headers (i.e. from web pages) are rejected. All page-derived content is untrusted. There is no endpoint to approve actions, change mode or grant leases."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:9876/api/v1",
+      "description": "Default; actual port is in %LOCALAPPDATA%\\AiBrowserBridge\\bridge.discovery.json"
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Token from pairing (aibb_…). Never put it in URLs."
+      }
+    },
+    "schemas": {
+      "Envelope": {
+        "type": "object",
+        "required": [
+          "requestId",
+          "status"
+        ],
+        "description": "Every JSON response uses this envelope. HTTP status and `status` agree: 200 completed, 202 pendingApproval/awaitingOperator/executing, 403 denied, 409 stale page state, 429 rate limited, 503 audit or browser unavailable, 504 timeout, 422 other failures.",
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "result": {
+            "description": "Endpoint-specific payload."
+          },
+          "error": {
+            "$ref": "#/components/schemas/ApiError"
+          },
+          "actionId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "Status": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "pendingApproval",
+          "awaitingOperator",
+          "denied",
+          "failed",
+          "cancelled",
+          "executing"
+        ]
+      },
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Stable machine code, e.g. UNAUTHORIZED, STALE_STATE, STALE_ELEMENT, ELEMENT_NOT_FOUND, AMBIGUOUS_TARGET, IDEMPOTENCY_CONFLICT, EMERGENCY_STOP, PRIVILEGED_CAPABILITY, APPROVAL_DENIED, APPROVAL_INVALIDATED, APPROVAL_EXPIRED, AUDIT_UNAVAILABLE, OUTCOME_UNKNOWN, PROFILE_NOT_CONFIRMED, TASK_REQUIRED, OUT_OF_SCOPE, MODE_DENIED, POLICY_DENIED, INVALID_HOST, INVALID_ORIGIN, PAYLOAD_TOO_LARGE, MALFORMED_JSON, RATE_LIMITED, TIMEOUT, NAVIGATION_FAILED."
+          },
+          "message": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "correlationId": {
+            "type": "string"
+          },
+          "details": {}
+        }
+      },
+      "ActionType": {
+        "type": "string",
+        "enum": [
+          "navigate",
+          "back",
+          "forward",
+          "reload",
+          "click",
+          "fill",
+          "select",
+          "key",
+          "scroll",
+          "wait",
+          "screenshot",
+          "inspect",
+          "executeScript",
+          "cdp"
+        ]
+      },
+      "ElementTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Preference order: ref (from a snapshot, generation-bound), role+name, label, testId, css, text; x/y coordinates are a last resort. When several elements match the request fails with AMBIGUOUS_TARGET unless index is given.",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "testId": {
+            "type": "string"
+          },
+          "css": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        }
+      },
+      "WaitCondition": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "element": {
+            "$ref": "#/components/schemas/ElementTarget"
+          },
+          "textContains": {
+            "type": "string"
+          },
+          "urlContains": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "load",
+              "idle"
+            ]
+          },
+          "gone": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ActionRequest": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "additionalProperties": false,
+        "description": "Unknown fields are rejected. Fields not valid for the action type are rejected (strict per-type validation).",
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/ActionType"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "tabId": {
+            "type": "string",
+            "description": "Defaults to the active tab."
+          },
+          "target": {
+            "$ref": "#/components/schemas/ElementTarget"
+          },
+          "url": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "key": {
+            "type": "string"
+          },
+          "modifiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "Alt",
+                "Control",
+                "Meta",
+                "Shift"
+              ]
+            }
+          },
+          "deltaX": {
+            "type": "number"
+          },
+          "deltaY": {
+            "type": "number"
+          },
+          "wait": {
+            "$ref": "#/components/schemas/WaitCondition"
+          },
+          "script": {
+            "type": "string",
+            "description": "executeScript only. Privileged: requires an unrestricted lease or explicit operator rule."
+          },
+          "cdpMethod": {
+            "type": "string"
+          },
+          "cdpParams": {
+            "type": "object"
+          },
+          "expectedDocumentGeneration": {
+            "type": "integer",
+            "description": "Reject with STALE_STATE if the page changed since your snapshot."
+          },
+          "intent": {
+            "type": "string",
+            "description": "Shown to the operator as advisory, untrusted text. Never lowers risk."
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "timeoutMs": {
+            "type": "integer"
+          }
+        }
+      },
+      "ActionResult": {
+        "type": "object",
+        "properties": {
+          "actionId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "proposed",
+              "awaitingApproval",
+              "discussing",
+              "approved",
+              "executing",
+              "succeeded",
+              "failed",
+              "denied",
+              "cancelled",
+              "expired",
+              "outcomeUnknown"
+            ]
+          },
+          "type": {
+            "$ref": "#/components/schemas/ActionType"
+          },
+          "tabId": {
+            "type": "string"
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "safe",
+              "low",
+              "medium",
+              "high",
+              "critical",
+              "unknown",
+              "prohibited"
+            ]
+          },
+          "policy": {
+            "type": "string"
+          },
+          "approvalId": {
+            "type": "string"
+          },
+          "approvalExpiresUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "target": {
+            "type": "string"
+          },
+          "data": {
+            "description": "Action-specific output (e.g. fill echoes non-sensitive values; screenshot returns base64)."
+          },
+          "urlAfter": {
+            "type": "string"
+          },
+          "titleAfter": {
+            "type": "string"
+          },
+          "documentGenerationAfter": {
+            "type": "integer"
+          }
+        }
+      },
+      "Tab": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "string"
+          },
+          "documentGeneration": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "isLoading": {
+            "type": "boolean"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "lastNavigationError": {
+            "type": "string"
+          }
+        }
+      },
+      "SnapshotElement": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "description": "Omitted for sensitive fields."
+          },
+          "href": {
+            "type": "string"
+          },
+          "sensitive": {
+            "type": "boolean"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "frame": {
+            "type": "string"
+          },
+          "inShadowRoot": {
+            "type": "boolean"
+          },
+          "testId": {
+            "type": "string"
+          },
+          "riskHint": {
+            "type": "string"
+          }
+        }
+      },
+      "Snapshot": {
+        "type": "object",
+        "properties": {
+          "tabId": {
+            "type": "string"
+          },
+          "documentGeneration": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "textTruncated": {
+            "type": "boolean"
+          },
+          "elements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotElement"
+            }
+          },
+          "frames": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "crossOrigin": {
+                  "type": "boolean"
+                },
+                "supported": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "contentTrust": {
+            "type": "string",
+            "enum": [
+              "untrusted-web-content"
+            ]
+          },
+          "capturedUtc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Task": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "profileId": {
+            "type": "string"
+          },
+          "requestedOrigins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "completed",
+              "cancelled",
+              "endedByOperator"
+            ]
+          },
+          "createdUtc": {
+            "type": "string"
+          }
+        }
+      },
+      "Question": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "answered",
+              "cancelled",
+              "expired"
+            ]
+          },
+          "answer": {
+            "type": "string"
+          },
+          "createdUtc": {
+            "type": "string"
+          },
+          "answeredUtc": {
+            "type": "string"
+          },
+          "expiresUtc": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "actionId": {
+            "type": "string"
+          }
+        }
+      },
+      "ProcedureContent": {
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "preconditions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "intent"
+              ],
+              "properties": {
+                "intent": {
+                  "type": "string"
+                },
+                "verify": {
+                  "type": "string"
+                },
+                "risk": {
+                  "type": "string"
+                },
+                "locators": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ElementTarget"
+                  }
+                },
+                "notes": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "condition",
+                "action"
+              ],
+              "properties": {
+                "condition": {
+                  "type": "string"
+                },
+                "action": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "success": {
+            "type": "string"
+          },
+          "businessRules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sourceRecordingIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "knownLimitations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "appVersion": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Liveness (no auth)",
+        "tags": [
+          "meta"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "security": []
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "summary": "This document (no auth)",
+        "tags": [
+          "meta"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "security": []
+      }
+    },
+    "/pairing/requests": {
+      "post": {
+        "summary": "Request pairing (no auth). Returns a 6-digit code the operator must confirm in the app.",
+        "tags": [
+          "pairing"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agentName",
+                  "pollSecretHash"
+                ],
+                "properties": {
+                  "agentName": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "pollSecretHash": {
+                    "type": "string",
+                    "description": "Lower-case hex SHA-256 of a random secret only the client knows."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pairing/requests/{id}": {
+      "get": {
+        "summary": "Poll pairing. Send the raw secret in X-Pairing-Secret. The token is returned exactly once on approval.",
+        "tags": [
+          "pairing"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Pairing-Secret",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/status": {
+      "get": {
+        "summary": "Bridge, agent, mode, profile, tasks, tabs, capabilities and guidance",
+        "tags": [
+          "meta"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        }
+      }
+    },
+    "/tabs": {
+      "get": {
+        "summary": "List tabs (tabs outside allowed origins are masked)",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "browser:read"
+      },
+      "post": {
+        "summary": "Open a tab (governed like navigation)",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "browser:act",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "type": "string"
+                  },
+                  "intent": {
+                    "type": "string"
+                  },
+                  "idempotencyKey": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tabs/{id}/snapshot": {
+      "get": {
+        "summary": "Page text + interactive elements with generation-bound refs. Untrusted content.",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "browser:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "maxText",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/tabs/{id}/html": {
+      "get": {
+        "summary": "Sanitised DOM (no scripts, styles, handlers or sensitive values). Untrusted content.",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "browser:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/tabs/{id}/screenshot": {
+      "get": {
+        "summary": "PNG screenshot (optionally clipped)",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "image/png; X-Document-Generation header",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "browser:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "y",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "width",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "height",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ]
+      }
+    },
+    "/tabs/{id}/network": {
+      "get": {
+        "summary": "Network metadata (no bodies, sensitive headers redacted)",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "browser:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "max",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/tabs/{id}/console": {
+      "get": {
+        "summary": "Console messages (redacted, untrusted)",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "browser:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "max",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/actions": {
+      "post": {
+        "summary": "Submit a typed browser action. All actions pass policy; may return 202 pendingApproval.",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "description": "The request waits up to ~20 s for a decision, then returns 202 with actionId; poll GET /actions/{id} or listen to events. Approvals bind to the exact payload, page generation, origin, profile, agent and task.",
+        "x-required-scope": "browser:act",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActionRequest"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/actions/{id}": {
+      "get": {
+        "summary": "Action status and result",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "browser:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/actions/{id}/cancel": {
+      "post": {
+        "summary": "Cancel your own queued or pending action",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "browser:act",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/tasks": {
+      "post": {
+        "summary": "Start a task (required before non-observation actions)",
+        "tags": [
+          "tasks"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "browser:act",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "goal"
+                ],
+                "properties": {
+                  "goal": {
+                    "type": "string"
+                  },
+                  "origins": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "actionTypes": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ActionType"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tasks/{id}": {
+      "get": {
+        "summary": "Task status",
+        "tags": [
+          "tasks"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/tasks/{id}/complete": {
+      "post": {
+        "summary": "Complete or cancel a task (ends task-scoped leases and grants)",
+        "tags": [
+          "tasks"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "summary": {
+                    "type": "string"
+                  },
+                  "cancelled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/operator/questions": {
+      "post": {
+        "summary": "Ask the operator a question",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "operator",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "text"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "question",
+                      "clarification",
+                      "confirmation",
+                      "blocker"
+                    ]
+                  },
+                  "taskId": {
+                    "type": "string"
+                  },
+                  "actionId": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "timeoutSeconds": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operator/questions/{id}": {
+      "get": {
+        "summary": "Question state and answer",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "operator",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/operator/messages": {
+      "get": {
+        "summary": "Messages for this agent",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "operator",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "actionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Send a message to the operator (agents cannot post answers or approvals)",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "operator",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "text"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "info",
+                      "progress",
+                      "blocker",
+                      "question"
+                    ]
+                  },
+                  "taskId": {
+                    "type": "string"
+                  },
+                  "actionId": {
+                    "type": "string"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events": {
+      "get": {
+        "summary": "Server-Sent Events: action, approval, question, message, mode, lease, knowledge and tab events. Supports Last-Event-ID replay.",
+        "tags": [
+          "events"
+        ],
+        "responses": {
+          "200": {
+            "description": "text/event-stream",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/recordings": {
+      "get": {
+        "summary": "Recordings the operator shared with agents",
+        "tags": [
+          "knowledge"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "recordings:read"
+      }
+    },
+    "/recordings/{id}": {
+      "get": {
+        "summary": "Recording with sanitised events (untrusted)",
+        "tags": [
+          "knowledge"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "recordings:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/knowledge/search": {
+      "get": {
+        "summary": "Search approved procedures (customer-scoped)",
+        "tags": [
+          "knowledge"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "knowledge:read",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "application",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tags",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "comma separated"
+          },
+          {
+            "name": "includeDrafts",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/knowledge/{id}": {
+      "get": {
+        "summary": "Get a procedure version (approved unless includeDrafts=true)",
+        "tags": [
+          "knowledge"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "knowledge:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "includeDrafts",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ]
+      }
+    },
+    "/knowledge/proposals": {
+      "post": {
+        "summary": "Propose new or updated knowledge; the operator reviews it",
+        "tags": [
+          "knowledge"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "knowledge:propose",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "procedureId",
+                  "title",
+                  "content"
+                ],
+                "properties": {
+                  "procedureId": {
+                    "type": "string"
+                  },
+                  "baseVersion": {
+                    "type": "integer"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "application": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "generic",
+                      "customer"
+                    ]
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "content": {
+                    "$ref": "#/components/schemas/ProcedureContent"
+                  },
+                  "rationale": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/knowledge/proposals/{id}": {
+      "get": {
+        "summary": "Proposal state",
+        "tags": [
+          "knowledge"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        },
+        "x-required-scope": "knowledge:propose",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

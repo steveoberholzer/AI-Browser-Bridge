@@ -1,0 +1,62 @@
+<UserControl x:Class="Bridge.Desktop.Views.KnowledgeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid Margin="6">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="2*" MinHeight="120" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="3*" MinHeight="150" />
+    </Grid.RowDefinitions>
+    <StackPanel>
+      <WrapPanel>
+        <Button Content="Import pack…" Click="Import_Click" />
+        <Button Content="Export approved…" Click="Export_Click" />
+      </WrapPanel>
+      <TextBlock Text="{Binding Message}" Foreground="{DynamicResource Accent}" />
+    </StackPanel>
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition />
+        <ColumnDefinition />
+        <ColumnDefinition Width="70" />
+      </Grid.ColumnDefinitions>
+      <DockPanel Margin="0,0,4,0">
+        <TextBlock DockPanel.Dock="Top" Text="Pending proposals" FontWeight="SemiBold" />
+        <StackPanel DockPanel.Dock="Bottom">
+          <TextBox Text="{Binding ReviewNote, UpdateSourceTrigger=PropertyChanged}" ToolTip="Review note (sent to the agent)" AutomationProperties.Name="Review note" />
+          <WrapPanel>
+            <Button Content="Accept → review" Style="{StaticResource Primary}" Command="{Binding AcceptProposalCommand}" AutomationProperties.AutomationId="AcceptProposal" />
+            <Button Content="Reject" Command="{Binding RejectProposalCommand}" />
+          </WrapPanel>
+        </StackPanel>
+        <ListBox ItemsSource="{Binding Proposals}" SelectedItem="{Binding SelectedProposal}" DisplayMemberPath="Title" AutomationProperties.AutomationId="ProposalList" />
+      </DockPanel>
+      <DockPanel Grid.Column="1" Margin="0,0,4,0">
+        <TextBlock DockPanel.Dock="Top" Text="Procedures" FontWeight="SemiBold" />
+        <ListBox ItemsSource="{Binding Procedures}" SelectedItem="{Binding SelectedProcedure}" AutomationProperties.AutomationId="ProcedureList">
+          <ListBox.ItemTemplate>
+            <DataTemplate><TextBlock><Run Text="{Binding Title, Mode=OneWay}" /> <Run Text="{Binding Customer, Mode=OneWay}" Foreground="{DynamicResource SubtleFg}" /></TextBlock></DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+      <DockPanel Grid.Column="2">
+        <TextBlock DockPanel.Dock="Top" Text="Versions" FontWeight="SemiBold" />
+        <ListBox ItemsSource="{Binding Versions}" SelectedItem="{Binding SelectedVersion}" AutomationProperties.AutomationId="VersionList">
+          <ListBox.ItemTemplate>
+            <DataTemplate><TextBlock><Run Text="v" /><Run Text="{Binding Version, Mode=OneWay}" /> <Run Text="{Binding Status, Mode=OneWay}" FontSize="10" /></TextBlock></DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </Grid>
+    <WrapPanel Grid.Row="2" Margin="0,4">
+      <Button Content="Approve" Style="{StaticResource Primary}" Command="{Binding ApproveCommand}" AutomationProperties.AutomationId="KnowledgeApprove" />
+      <Button Content="Deprecate" Command="{Binding DeprecateCommand}" />
+      <Button Content="Reject" Command="{Binding RejectCommand}" />
+      <Button Content="Roll back to this" Command="{Binding RollbackCommand}" />
+      <Button Content="Diff vs previous" Command="{Binding DiffCommand}" />
+    </WrapPanel>
+    <TextBox Grid.Row="3" Text="{Binding Detail, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12"
+             AutomationProperties.Name="Procedure detail" />
+  </Grid>
+</UserControl>

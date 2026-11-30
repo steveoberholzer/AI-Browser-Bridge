@@ -1,0 +1,35 @@
+<UserControl x:Class="Bridge.Desktop.Views.DiagnosticsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid Margin="6">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="2*" />
+    </Grid.RowDefinitions>
+    <StackPanel>
+      <TextBlock Text="{Binding Diagnostics.EnvironmentInfo}" Style="{StaticResource Subtle}" />
+      <Button HorizontalAlignment="Left" Content="Refresh for active tab" Command="{Binding RefreshDiagnosticsCommand}" />
+    </StackPanel>
+    <ListView Grid.Row="1" ItemsSource="{Binding Diagnostics.Console}" Margin="0,4">
+      <ListView.View>
+        <GridView>
+          <GridViewColumn Header="Time" Width="70" DisplayMemberBinding="{Binding TimestampUtc, StringFormat=T}" />
+          <GridViewColumn Header="Level" Width="70" DisplayMemberBinding="{Binding Level}" />
+          <GridViewColumn Header="Console message (redacted)" Width="300" DisplayMemberBinding="{Binding Text}" />
+        </GridView>
+      </ListView.View>
+    </ListView>
+    <ListView Grid.Row="2" ItemsSource="{Binding Diagnostics.Network}">
+      <ListView.View>
+        <GridView>
+          <GridViewColumn Header="Method" Width="55" DisplayMemberBinding="{Binding Method}" />
+          <GridViewColumn Header="Status" Width="50" DisplayMemberBinding="{Binding Status}" />
+          <GridViewColumn Header="ms" Width="50" DisplayMemberBinding="{Binding DurationMs}" />
+          <GridViewColumn Header="Blocked" Width="55" DisplayMemberBinding="{Binding Blocked}" />
+          <GridViewColumn Header="URL (redacted)" Width="320" DisplayMemberBinding="{Binding Url}" />
+        </GridView>
+      </ListView.View>
+    </ListView>
+  </Grid>
+</UserControl>

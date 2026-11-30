@@ -1,0 +1,40 @@
+{
+  "_comment": "Reference policy rules. There is intentionally no import path: an operator creates rules in Diagnostics > Policies (tick 'Reviewed' to save). Field names match the rule editor and the PolicyRule model. Imported knowledge can never create or change rules.",
+  "rules": [
+    {
+      "id": "example-deny-prod-deletes",
+      "name": "Never delete anything in PROD, whoever asks",
+      "effect": "Deny",
+      "environments": ["Prod"],
+      "targetNamePattern": "(?i)\\b(delete|remove|purge|destroy)\\b",
+      "assignRisk": "Prohibited"
+    },
+    {
+      "id": "example-approve-azure-config",
+      "name": "Azure portal: any save/apply/restart needs approval, even in Trusted mode",
+      "effect": "RequireApproval",
+      "originPattern": "https://portal.azure.com",
+      "targetNamePattern": "(?i)\\b(save|apply|restart|regenerate|scale)\\b",
+      "assignRisk": "High"
+    },
+    {
+      "id": "example-allow-dev-form-fills",
+      "name": "DEV test site: allow filling form fields without asking",
+      "effect": "Allow",
+      "actionTypes": ["Fill", "Select"],
+      "originPattern": "http://127.0.0.1:5199",
+      "environments": ["Dev"],
+      "maxRisk": "Medium",
+      "scope": "Session"
+    },
+    {
+      "id": "example-allow-zoho-search",
+      "name": "Zoho CRM: allow navigation to list and search views",
+      "effect": "Allow",
+      "actionTypes": ["Navigate"],
+      "originPattern": "https://crm.zoho.com",
+      "urlPattern": "^/crm/[^/]+/tab/(Contacts|Accounts|Leads)(/search)?$",
+      "maxRisk": "Low"
+    }
+  ]
+}

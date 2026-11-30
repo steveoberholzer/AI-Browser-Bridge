@@ -1,0 +1,583 @@
+﻿using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Bridge.AgentCli;
+
+/// <summary>
+/// `bridge` — command-line client for the AI Browser Bridge loopback API, designed for coding agents (Claude Code, Codex).
+/// Output is JSON on stdout; diagnostics go to stderr. The bearer token is stored with Windows DPAPI (current user)
+/// and is never printed, logged, or accepted on the command line.
+/// </summary>
+public static class Program
+{
+    public static class Exit
+    {
+        public const int Ok = 0, Error = 1, Usage = 2, NotRunning = 3, Unauthorized = 4, Denied = 5, Pending = 6, Failed = 7, Stale = 8, Timeout = 9, Cancelled = 10;
+    }
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    public static async Task<int> Main(string[] argv)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        if (argv.Length == 0 || argv[0] is "-h" or "--help" or "help") { PrintHelp(); return argv.Length == 0 ? Exit.Usage : Exit.Ok; }
+        var args = new Args(argv.Skip(1).ToArray());
+        try
+        {
+            var cli = new Cli(args);
+            return argv[0] switch
+            {
+                "pair" => await cli.Pair(),
+                "unpair" => cli.Unpair(),
+                "health" => await cli.Get("/health", auth: false),
+                "status" => await cli.Get("/status"),
+                "tabs" => await cli.Get("/tabs"),
+                "new-tab" => await cli.Post("/tabs", new JsonObject { ["url"] = args.Positional(0) ?? args.Opt("url"), ["taskId"] = args.Opt("task") ?? TokenStore.CurrentTask }, action: true),
+                "snapshot" => await cli.Get($"/tabs/{await cli.Tab()}/snapshot" + Q(("maxText", args.Opt("max-text")))),
+                "html" => await cli.Get($"/tabs/{await cli.Tab()}/html"),
+                "network" => await cli.Get($"/tabs/{await cli.Tab()}/network" + Q(("filter", args.Opt("filter")), ("max", args.Opt("max")))),
+                "console" => await cli.Get($"/tabs/{await cli.Tab()}/console" + Q(("max", args.Opt("max")))),
+                "screenshot" => await cli.Screenshot(),
+                "navigate" => await cli.Act("navigate", new JsonObject { ["url"] = args.Positional(0) ?? throw new UsageException("navigate <url>") }),
+                "back" => await cli.Act("back", []),
+                "forward" => await cli.Act("forward", []),
+                "reload" => await cli.Act("reload", []),
+                "click" => await cli.Act("click", new JsonObject { ["target"] = cli.Target(required: true) }),
+                "fill" => await cli.Act("fill", new JsonObject { ["target"] = cli.Target(required: true), ["value"] = cli.Value() }),
+                "select" => await cli.Act("select", new JsonObject { ["target"] = cli.Target(required: true), ["values"] = new JsonArray(cli.Values()) }),
+                "key" => await cli.Act("key", new JsonObject
+                {
+                    ["key"] = args.Positional(0) ?? throw new UsageException("key <Key> e.g. Enter, Tab, Escape, a"),
+                    ["target"] = cli.Target(required: false), ["modifiers"] = args.Opt("modifiers") is { } m ? new JsonArray(m.Split(',').Select(x => (JsonNode)x.Trim()).ToArray()) : null,
+                }),
+                "scroll" => await cli.Act("scroll", new JsonObject { ["target"] = cli.Target(required: false), ["deltaY"] = args.Double("dy") ?? 600, ["deltaX"] = args.Double("dx") ?? 0 }),
+                "wait" => await cli.Act("wait", new JsonObject
+                {
+                    ["wait"] = new JsonObject
+                    {
+                        ["textContains"] = args.Opt("text-contains"), ["urlContains"] = args.Opt("url-contains"), ["state"] = args.Opt("state"),
+                        ["element"] = cli.Target(required: false), ["gone"] = args.Flag("gone"),
+                    },
+                    ["timeoutMs"] = args.Int("timeout-ms"),
+                }),
+                "inspect" => await cli.Act("inspect", new JsonObject { ["target"] = cli.Target(required: true) }),
+                "action" => await cli.RawAction(),
+                "action-status" => await cli.ActionStatus(),
+                "cancel" => await cli.Post($"/actions/{Id(args)}/cancel", new JsonObject()),
+                "task-start" => await cli.StartTask(new JsonObject
+                {
+                    ["goal"] = args.Positional(0) ?? args.Opt("goal") ?? throw new UsageException("task-start <goal>"),
+                    ["origins"] = args.Opt("origins") is { } o ? new JsonArray(o.Split(',').Select(x => (JsonNode)x.Trim()).ToArray()) : null,
+                }),
+                "task-status" => await cli.Get($"/tasks/{args.Positional(0) ?? args.Opt("id") ?? TokenStore.CurrentTask ?? throw new UsageException("task-status <id>")}"),
+                "task-complete" => await cli.CompleteTask(args.Positional(0) ?? args.Opt("id") ?? TokenStore.CurrentTask ?? throw new UsageException("task-complete <id>"),
+                    new JsonObject { ["summary"] = args.Opt("summary"), ["cancelled"] = args.Flag("cancelled") }),
+                "ask" => await cli.Ask(),
+                "say" => await cli.Post("/operator/messages", new JsonObject
+                {
+                    ["text"] = args.Positional(0) ?? throw new UsageException("say <text>"), ["kind"] = args.Opt("kind") ?? "info", ["taskId"] = args.Opt("task"), ["actionId"] = args.Opt("action"),
+                }),
+                "messages" => await cli.Get("/operator/messages" + Q(("since", args.Opt("since")), ("actionId", args.Opt("action")))),
+                "question-status" => await cli.Get($"/operator/questions/{Id(args)}"),
+                "knowledge-search" => await cli.Get("/knowledge/search" + Q(("q", args.Positional(0) ?? args.Opt("q")), ("application", args.Opt("application")), ("tags", args.Opt("tags")),
+                    ("includeDrafts", args.Flag("include-drafts") ? "true" : null), ("limit", args.Opt("limit")))),
+                "knowledge-get" => await cli.Get($"/knowledge/{Uri.EscapeDataString(Id(args))}" + Q(("version", args.Opt("version")), ("includeDrafts", args.Flag("include-drafts") ? "true" : null))),
+                "knowledge-propose" => await cli.Post("/knowledge/proposals", ReadJsonFile(args.Opt("file") ?? args.Positional(0) ?? throw new UsageException("knowledge-propose --file proposal.json"))),
+                "proposal-status" => await cli.Get($"/knowledge/proposals/{Id(args)}"),
+                "recordings" => await cli.Get("/recordings"),
+                "recording-get" => await cli.Get($"/recordings/{Id(args)}"),
+                "events" => await cli.Events(),
+                _ => throw new UsageException($"Unknown command '{argv[0]}'. Run 'bridge help'."),
+            };
+        }
+        catch (UsageException ex)
+        {
+            WriteError("USAGE", ex.Message);
+            return Exit.Usage;
+        }
+        catch (HttpRequestException ex)
+        {
+            WriteError("BRIDGE_NOT_RUNNING", "Cannot reach the AI Browser Bridge API on loopback. Is the desktop app running? " + ex.Message);
+            return Exit.NotRunning;
+        }
+        catch (TaskCanceledException)
+        {
+            WriteError("TIMEOUT", "The request timed out.");
+            return Exit.Timeout;
+        }
+        catch (NotPairedException ex)
+        {
+            WriteError("NOT_PAIRED", ex.Message);
+            return Exit.Unauthorized;
+        }
+    }
+
+    internal static string Id(Args a) => a.Positional(0) ?? a.Opt("id") ?? throw new UsageException("An id argument is required.");
+
+    internal static string Q(params (string Key, string? Value)[] items)
+    {
+        var parts = items.Where(i => !string.IsNullOrEmpty(i.Value)).Select(i => $"{i.Key}={Uri.EscapeDataString(i.Value!)}").ToList();
+        return parts.Count == 0 ? "" : "?" + string.Join("&", parts);
+    }
+
+    private static JsonObject ReadJsonFile(string path)
+    {
+        var text = path == "-" ? Console.In.ReadToEnd() : File.ReadAllText(path);
+        return JsonNode.Parse(text) as JsonObject ?? throw new UsageException("The file must contain a JSON object.");
+    }
+
+    internal static void WriteJson(JsonNode? node) => Console.Out.WriteLine(node?.ToJsonString(Json) ?? "null");
+
+    internal static void WriteError(string code, string message) =>
+        WriteJson(new JsonObject { ["status"] = "failed", ["error"] = new JsonObject { ["code"] = code, ["message"] = message } });
+
+    private static void PrintHelp() => Console.Out.WriteLine("""
+        bridge - AI Browser Bridge agent CLI (JSON on stdout; exit code reflects outcome)
+
+        Pairing (once per agent; the operator approves the code in the desktop app):
+          bridge pair [--name <agent name>] [--scopes browser:read,browser:act,operator,knowledge:read,knowledge:propose,recordings:read]
+          bridge unpair                      delete the locally stored token
+        Observe:
+          bridge status | tabs | health
+          bridge snapshot [--tab <id>] [--max-text <n>]     page text + interactive elements (untrusted content)
+          bridge html | network [--filter s] | console [--tab <id>]
+          bridge screenshot [--tab <id>] --out <file.png>
+          bridge recordings | recording-get <id>
+          bridge knowledge-search <query> [--application a] [--tags t1,t2] [--include-drafts]
+          bridge knowledge-get <procedureId> [--version n]
+        Tasks (required before any action):
+          bridge task-start "<goal>" [--origins https://a,https://b]
+          bridge task-status [<id>] | task-complete [<id>] [--summary s] [--cancelled]
+          (the CLI remembers the task from task-start and uses it when --task is omitted)
+        Act (all pass policy; may wait for operator approval):
+          bridge navigate <url> | back | forward | reload        [--task <id>] [--tab <id>]
+          bridge click  <target>                                [--task <id>]
+          bridge fill   <target> (--value <v> | --value-stdin)   (use --value-stdin for anything sensitive)
+          bridge select <target> --value <v>[,<v2>]
+          bridge key <Enter|Tab|Escape|a...> [<target>] [--modifiers Control,Shift]
+          bridge scroll [<target>] [--dy 600] | wait [--text-contains s] [--url-contains s] [--state load|idle] [<target>] [--gone]
+          bridge inspect <target>
+          bridge action --file action.json      raw typed action (see docs/api.md)
+          common: --intent "<why>"  --idempotency-key <k>  --expected-generation <n>  --wait <seconds, default 120; 0 = do not wait>
+          target: --ref g3:e12 | --role button --name "Save" | --label "Last name" | --testid id | --css sel | --text "..." [--index n] | --x n --y n
+          bridge action-status <id> [--wait <s>] | cancel <id>
+        Operator:
+          bridge ask "<question>" [--options yes,no] [--kind question|clarification|confirmation|blocker] [--wait <s>]
+          bridge say "<text>" [--kind info|progress|blocker] | messages [--since <iso>] | question-status <id>
+          bridge knowledge-propose --file proposal.json | proposal-status <id>
+          bridge events [--max <n>] [--seconds <s>]    stream server events as JSON lines
+
+        Exit codes: 0 ok, 1 error, 2 usage, 3 bridge not running, 4 unauthorized/not paired, 5 denied,
+                    6 pending approval / awaiting operator, 7 failed, 8 stale page state, 9 timeout, 10 cancelled.
+        Environment: AIBB_DATA_DIR (data folder), AIBB_AGENT (token slot name, default "default").
+        """);
+}
+
+public sealed class UsageException(string message) : Exception(message);
+public sealed class NotPairedException(string message) : Exception(message);
+
+/// <summary>Tiny argument parser: positionals plus --name value / --flag.</summary>
+public sealed class Args
+{
+    private readonly List<string> _positional = [];
+    private readonly Dictionary<string, string?> _options = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> Flags = ["gone", "cancelled", "include-drafts", "value-stdin", "no-wait"];
+
+    public Args(string[] argv)
+    {
+        for (var i = 0; i < argv.Length; i++)
+        {
+            var a = argv[i];
+            if (a.StartsWith("--"))
+            {
+                var name = a[2..];
+                string? value = null;
+                var eq = name.IndexOf('=');
+                if (eq >= 0) { value = name[(eq + 1)..]; name = name[..eq]; }
+                else if (!Flags.Contains(name) && i + 1 < argv.Length) value = argv[++i];
+                _options[name] = value ?? "true";
+            }
+            else _positional.Add(a);
+        }
+    }
+
+    public string? Positional(int i) => i < _positional.Count ? _positional[i] : null;
+    public string? Opt(string name) => _options.TryGetValue(name, out var v) ? v : null;
+    public bool Has(string name) => _options.ContainsKey(name);
+    public bool Flag(string name) => _options.TryGetValue(name, out var v) && v is "true" or "1" or "yes";
+    public int? Int(string name) => Opt(name) is { } v ? int.TryParse(v, out var i) ? i : throw new UsageException($"--{name} must be an integer") : null;
+    public double? Double(string name) => Opt(name) is { } v ? double.TryParse(v, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : throw new UsageException($"--{name} must be a number") : null;
+}
+
+/// <summary>DPAPI-protected token storage under the bridge data folder (current user only).</summary>
+public static class TokenStore
+{
+    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("AiBrowserBridge.AgentToken.v1");
+
+    public static string DataRoot => Environment.GetEnvironmentVariable("AIBB_DATA_DIR") is { Length: > 0 } d
+        ? d : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AiBrowserBridge");
+
+    public static string Slot => Environment.GetEnvironmentVariable("AIBB_AGENT") is { Length: > 0 } s && s.All(c => char.IsLetterOrDigit(c) || c is '-' or '_') ? s : "default";
+
+    public static string FilePath => Path.Combine(DataRoot, "secrets", $"agent-{Slot}.token");
+
+    public static void Save(string token)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        var blob = ProtectedData.Protect(Encoding.UTF8.GetBytes(token), Entropy, DataProtectionScope.CurrentUser);
+        File.WriteAllBytes(FilePath, blob);
+    }
+
+    public static string? Load()
+    {
+        if (!File.Exists(FilePath)) return null;
+        try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(FilePath), Entropy, DataProtectionScope.CurrentUser)); }
+        catch (CryptographicException) { return null; }
+    }
+
+    /// <summary>Id of the task last started by this slot (not secret); used when --task is omitted.</summary>
+    public static string? CurrentTask
+    {
+        get => File.Exists(TaskFile) ? File.ReadAllText(TaskFile).Trim() is { Length: > 0 } t ? t : null : null;
+        set
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(TaskFile)!);
+            if (value is null) { if (File.Exists(TaskFile)) File.Delete(TaskFile); }
+            else File.WriteAllText(TaskFile, value);
+        }
+    }
+
+    private static string TaskFile => Path.Combine(DataRoot, "secrets", $"agent-{Slot}.task");
+
+    public static bool Delete()
+    {
+        if (!File.Exists(FilePath)) return false;
+        File.Delete(FilePath);
+        return true;
+    }
+}
+
+internal sealed class Cli
+{
+    private readonly Args _a;
+    private readonly HttpClient _http;
+
+    public Cli(Args a)
+    {
+        _a = a;
+        _http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { BaseAddress = new Uri(DiscoverBaseUrl() + "/api/v1/"), Timeout = TimeSpan.FromSeconds(100) };
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("aibb-cli/1.0");
+    }
+
+    /// <summary>Reads the discovery file written by the desktop app (port only; never a token). Loopback is enforced.</summary>
+    private static string DiscoverBaseUrl()
+    {
+        var port = 9876;
+        try
+        {
+            var path = Path.Combine(TokenStore.DataRoot, "bridge.discovery.json");
+            if (File.Exists(path))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(path));
+                if (doc.RootElement.TryGetProperty("port", out var p) && p.TryGetInt32(out var v) && v is > 0 and < 65536) port = v;
+            }
+        }
+        catch (Exception) { }
+        return $"http://127.0.0.1:{port}";
+    }
+
+    private void Authorize(HttpRequestMessage req)
+    {
+        var token = TokenStore.Load() ?? throw new NotPairedException($"No agent token found for slot '{TokenStore.Slot}'. Run 'bridge pair' and ask the operator to approve the code.");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+    }
+
+    private async Task<(HttpStatusCode Status, JsonNode? Body)> Send(HttpMethod method, string path, JsonNode? body = null, bool auth = true, Dictionary<string, string>? headers = null)
+    {
+        using var req = new HttpRequestMessage(method, path.TrimStart('/'));
+        if (auth) Authorize(req);
+        if (headers is not null) foreach (var (k, v) in headers) req.Headers.TryAddWithoutValidation(k, v);
+        if (body is not null) req.Content = new StringContent(StripNulls(body).ToJsonString(), Encoding.UTF8, "application/json");
+        using var res = await _http.SendAsync(req);
+        var text = await res.Content.ReadAsStringAsync();
+        JsonNode? node;
+        try { node = text.Length == 0 ? null : JsonNode.Parse(text); }
+        catch (JsonException) { node = new JsonObject { ["status"] = "failed", ["error"] = new JsonObject { ["code"] = "BAD_RESPONSE", ["message"] = Truncate(text, 500) } }; }
+        return (res.StatusCode, node);
+    }
+
+    private static string Truncate(string s, int n) => s.Length <= n ? s : s[..n];
+
+    private static JsonNode StripNulls(JsonNode node)
+    {
+        if (node is JsonObject o)
+        {
+            foreach (var k in o.Where(kv => kv.Value is null).Select(kv => kv.Key).ToList()) o.Remove(k);
+            foreach (var kv in o.ToList()) if (kv.Value is not null) StripNulls(kv.Value);
+        }
+        return node;
+    }
+
+    public static int ExitFor(HttpStatusCode code, JsonNode? body)
+    {
+        var status = body?["status"]?.GetValue<string>();
+        var error = body?["error"]?["code"]?.GetValue<string>();
+        if (code == HttpStatusCode.Unauthorized) return Program.Exit.Unauthorized;
+        return status switch
+        {
+            "completed" => Program.Exit.Ok,
+            "pendingApproval" or "awaitingOperator" or "executing" => Program.Exit.Pending,
+            "denied" => Program.Exit.Denied,
+            "cancelled" => Program.Exit.Cancelled,
+            _ when error is "STALE_STATE" or "STALE_ELEMENT" => Program.Exit.Stale,
+            _ when error is "TIMEOUT" || code == HttpStatusCode.GatewayTimeout => Program.Exit.Timeout,
+            _ when (int)code is >= 200 and < 300 => Program.Exit.Ok,
+            _ when code == HttpStatusCode.Forbidden => Program.Exit.Denied,
+            _ => Program.Exit.Failed,
+        };
+    }
+
+    private static int Emit(HttpStatusCode code, JsonNode? body)
+    {
+        Program.WriteJson(body);
+        return ExitFor(code, body);
+    }
+
+    public async Task<int> Get(string path, bool auth = true) { var (c, b) = await Send(HttpMethod.Get, path, auth: auth); return Emit(c, b); }
+
+    public async Task<int> Post(string path, JsonObject body, bool action = false)
+    {
+        var (c, b) = await Send(HttpMethod.Post, path, body);
+        if (action && b?["actionId"]?.GetValue<string>() is { } id && b["status"]?.GetValue<string>() is "pendingApproval" or "awaitingOperator" or "executing")
+            return await WaitForAction(id, c, b);
+        return Emit(c, b);
+    }
+
+    /// <summary>The tab to use: --tab, else the active tab reported by the bridge.</summary>
+    public async Task<string> Tab()
+    {
+        if (_a.Opt("tab") is { } t) return Uri.EscapeDataString(t);
+        var (c, b) = await Send(HttpMethod.Get, "/tabs");
+        var tabs = b?["result"] as JsonArray;
+        var active = tabs?.FirstOrDefault(x => x?["isActive"]?.GetValue<bool>() == true) ?? tabs?.FirstOrDefault();
+        return active?["tabId"]?.GetValue<string>() ?? throw new UsageException(c == HttpStatusCode.Unauthorized ? "Unauthorized: pair first." : "No tab is open; pass --tab or open one.");
+    }
+
+    public JsonObject? Target(bool required)
+    {
+        var t = new JsonObject
+        {
+            ["ref"] = _a.Opt("ref"), ["role"] = _a.Opt("role"), ["name"] = _a.Opt("name"), ["label"] = _a.Opt("label"), ["testId"] = _a.Opt("testid"),
+            ["css"] = _a.Opt("css"), ["text"] = _a.Opt("text"), ["index"] = _a.Int("index"), ["x"] = _a.Double("x"), ["y"] = _a.Double("y"),
+        };
+        StripNulls(t);
+        if (t.Count == 0)
+        {
+            if (required) throw new UsageException("A target is required: --ref, --role/--name, --label, --testid, --css, --text or --x/--y.");
+            return null;
+        }
+        return t;
+    }
+
+    public string Value()
+    {
+        if (_a.Flag("value-stdin")) return Console.In.ReadToEnd().TrimEnd('\r', '\n');
+        return _a.Opt("value") ?? throw new UsageException("--value <text> or --value-stdin is required.");
+    }
+
+    public JsonNode[] Values() => Value().Split(',').Select(v => (JsonNode)JsonValue.Create(v.Trim())!).ToArray();
+
+    public async Task<int> Act(string type, JsonObject fields)
+    {
+        fields["type"] = type;
+        fields["tabId"] = _a.Opt("tab");
+        fields["taskId"] = _a.Opt("task") ?? TokenStore.CurrentTask;
+        fields["intent"] = _a.Opt("intent");
+        fields["expectedDocumentGeneration"] = _a.Int("expected-generation");
+        fields["timeoutMs"] ??= _a.Int("timeout-ms");
+        var key = _a.Opt("idempotency-key") ?? Guid.NewGuid().ToString("N");
+        var (c, b) = await Send(HttpMethod.Post, "/actions", fields, headers: new() { ["Idempotency-Key"] = key });
+        var status = b?["status"]?.GetValue<string>();
+        if (status is "pendingApproval" or "awaitingOperator" or "executing" && b?["actionId"]?.GetValue<string>() is { } id)
+        {
+            if (status == "pendingApproval") Console.Error.WriteLine($"Waiting for operator approval of {id} in the AI Browser Bridge window...");
+            return await WaitForAction(id, c, b);
+        }
+        return Emit(c, b);
+    }
+
+    public async Task<int> StartTask(JsonObject body)
+    {
+        var (c, b) = await Send(HttpMethod.Post, "/tasks", body);
+        if (b?["status"]?.GetValue<string>() == "completed" && b["result"]?["id"]?.GetValue<string>() is { } id) TokenStore.CurrentTask = id;
+        return Emit(c, b);
+    }
+
+    public async Task<int> CompleteTask(string id, JsonObject body)
+    {
+        var (c, b) = await Send(HttpMethod.Post, $"/tasks/{Uri.EscapeDataString(id)}/complete", body);
+        if (TokenStore.CurrentTask == id && (int)c < 500) TokenStore.CurrentTask = null;
+        return Emit(c, b);
+    }
+
+    public async Task<int> RawAction()
+    {
+        var body = ReadJson(_a.Opt("file") ?? _a.Positional(0) ?? throw new UsageException("action --file action.json"));
+        var type = body["type"]?.GetValue<string>() ?? throw new UsageException("The action JSON needs a 'type'.");
+        body.Remove("type");
+        return await Act(type, body);
+    }
+
+    private static JsonObject ReadJson(string path)
+    {
+        var text = path == "-" ? Console.In.ReadToEnd() : File.ReadAllText(path);
+        return JsonNode.Parse(text) as JsonObject ?? throw new UsageException("Expected a JSON object.");
+    }
+
+    private async Task<int> WaitForAction(string id, HttpStatusCode code, JsonNode? body)
+    {
+        var waitSeconds = _a.Flag("no-wait") ? 0 : _a.Int("wait") ?? 120;
+        var deadline = DateTime.UtcNow.AddSeconds(waitSeconds);
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(1000);
+            (code, body) = await Send(HttpMethod.Get, $"/actions/{Uri.EscapeDataString(id)}");
+            if (body?["status"]?.GetValue<string>() is not ("pendingApproval" or "awaitingOperator" or "executing")) break;
+        }
+        return Emit(code, body);
+    }
+
+    public async Task<int> ActionStatus()
+    {
+        var id = Program.Id(_a);
+        var (c, b) = await Send(HttpMethod.Get, $"/actions/{Uri.EscapeDataString(id)}");
+        if (_a.Int("wait") is > 0 && b?["status"]?.GetValue<string>() is "pendingApproval" or "awaitingOperator" or "executing") return await WaitForAction(id, c, b);
+        return Emit(c, b);
+    }
+
+    public async Task<int> Screenshot()
+    {
+        var outPath = _a.Opt("out") ?? throw new UsageException("screenshot --out <file.png>");
+        var tab = await Tab();
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"tabs/{tab}/screenshot");
+        Authorize(req);
+        using var res = await _http.SendAsync(req);
+        if (res.Content.Headers.ContentType?.MediaType == "image/png")
+        {
+            var bytes = await res.Content.ReadAsByteArrayAsync();
+            await File.WriteAllBytesAsync(outPath, bytes);
+            Program.WriteJson(new JsonObject { ["status"] = "completed", ["result"] = new JsonObject { ["path"] = Path.GetFullPath(outPath), ["bytes"] = bytes.Length } });
+            return Program.Exit.Ok;
+        }
+        var text = await res.Content.ReadAsStringAsync();
+        var node = JsonNode.Parse(text);
+        return Emit(res.StatusCode, node);
+    }
+
+    public async Task<int> Ask()
+    {
+        var text = _a.Positional(0) ?? throw new UsageException("ask \"<question>\"");
+        var body = new JsonObject
+        {
+            ["text"] = text, ["kind"] = _a.Opt("kind") ?? "question", ["taskId"] = _a.Opt("task"), ["actionId"] = _a.Opt("action"),
+            ["options"] = _a.Opt("options") is { } o ? new JsonArray(o.Split(',').Select(x => (JsonNode)x.Trim()).ToArray()) : null,
+            ["timeoutSeconds"] = _a.Int("timeout"),
+        };
+        var (c, b) = await Send(HttpMethod.Post, "/operator/questions", body);
+        var id = b?["result"]?["id"]?.GetValue<string>();
+        var wait = _a.Int("wait") ?? 300;
+        if (id is null || wait <= 0) return Emit(c, b);
+        Console.Error.WriteLine("Waiting for the operator's answer...");
+        var deadline = DateTime.UtcNow.AddSeconds(wait);
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(1500);
+            (c, b) = await Send(HttpMethod.Get, $"/operator/questions/{id}");
+            if (b?["result"]?["state"]?.GetValue<string>() is { } s && s != "open") break;
+        }
+        return Emit(c, b);
+    }
+
+    public async Task<int> Events()
+    {
+        var max = _a.Int("max") ?? int.MaxValue;
+        var seconds = _a.Int("seconds") ?? 0;
+        using var req = new HttpRequestMessage(HttpMethod.Get, "events");
+        Authorize(req);
+        req.Headers.Accept.ParseAdd("text/event-stream");
+        if (_a.Opt("last-event-id") is { } last) req.Headers.TryAddWithoutValidation("Last-Event-ID", last);
+        using var cts = seconds > 0 ? new CancellationTokenSource(TimeSpan.FromSeconds(seconds)) : new CancellationTokenSource();
+        _http.Timeout = Timeout.InfiniteTimeSpan;
+        using var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        if (!res.IsSuccessStatusCode) return Emit(res.StatusCode, JsonNode.Parse(await res.Content.ReadAsStringAsync()));
+        using var reader = new StreamReader(await res.Content.ReadAsStreamAsync(cts.Token));
+        var count = 0;
+        string? id = null, type = null;
+        try
+        {
+            while (count < max && await reader.ReadLineAsync(cts.Token) is { } line)
+            {
+                if (line.StartsWith("id:")) id = line[3..].Trim();
+                else if (line.StartsWith("event:")) type = line[6..].Trim();
+                else if (line.StartsWith("data:"))
+                {
+                    var data = line[5..].Trim();
+                    JsonNode? parsed;
+                    try { parsed = JsonNode.Parse(data); } catch (JsonException) { parsed = data; }
+                    Console.Out.WriteLine(new JsonObject { ["id"] = id, ["type"] = type, ["data"] = parsed }.ToJsonString());
+                    Console.Out.Flush();
+                    count++;
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        return Program.Exit.Ok;
+    }
+
+    public async Task<int> Pair()
+    {
+        var name = _a.Opt("name") ?? $"agent-{Environment.UserName}";
+        var scopes = (_a.Opt("scopes") ?? "browser:read,browser:act,operator,knowledge:read,knowledge:propose,recordings:read")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret))).ToLowerInvariant();
+        var (c, b) = await Send(HttpMethod.Post, "/pairing/requests",
+            new JsonObject { ["agentName"] = name, ["scopes"] = new JsonArray(scopes.Select(s => (JsonNode)s).ToArray()), ["pollSecretHash"] = hash }, auth: false);
+        var id = b?["result"]?["pairingId"]?.GetValue<string>();
+        var code = b?["result"]?["code"]?.GetValue<string>();
+        if (id is null) return Emit(c, b);
+        Console.Error.WriteLine($"Pairing code: {code}");
+        Console.Error.WriteLine("Confirm this code in the AI Browser Bridge window (Diagnostics > Agents & pairing). Waiting...");
+        var deadline = DateTime.UtcNow.AddSeconds(_a.Int("wait") ?? 300);
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(2000);
+            (c, b) = await Send(HttpMethod.Get, $"/pairing/requests/{id}", auth: false, headers: new() { ["X-Pairing-Secret"] = secret });
+            var state = b?["result"]?["state"]?.GetValue<string>();
+            if (state == "approved" && b?["result"]?["token"]?.GetValue<string>() is { } token)
+            {
+                TokenStore.Save(token);
+                var result = (JsonObject)b!["result"]!.DeepClone();
+                result.Remove("token"); // never print the token
+                result["tokenStored"] = $"DPAPI (current user) slot '{TokenStore.Slot}'";
+                Program.WriteJson(new JsonObject { ["status"] = "completed", ["result"] = result });
+                return Program.Exit.Ok;
+            }
+            var status = b?["status"]?.GetValue<string>();
+            if (status is "denied" or "cancelled" or "failed") return Emit(c, b);
+        }
+        Program.WriteError("TIMEOUT", "Pairing was not approved in time.");
+        return Program.Exit.Timeout;
+    }
+
+    public int Unpair()
+    {
+        var deleted = TokenStore.Delete();
+        Program.WriteJson(new JsonObject { ["status"] = "completed", ["result"] = new JsonObject { ["deleted"] = deleted, ["note"] = "Ask the operator to revoke the agent in the app as well." } });
+        return Program.Exit.Ok;
+    }
+}

@@ -1,0 +1,22 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <SolidColorBrush x:Key="WindowBg" Color="#FFF5F6F8" />
+  <SolidColorBrush x:Key="PanelBg" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="ControlBg" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="Fg" Color="#FF1B1F24" />
+  <SolidColorBrush x:Key="SubtleFg" Color="#FF57606A" />
+  <SolidColorBrush x:Key="BorderBrush" Color="#FFD0D7DE" />
+  <SolidColorBrush x:Key="Accent" Color="#FF0B63CE" />
+  <SolidColorBrush x:Key="AccentFg" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="DangerBg" Color="#FFB00020" />
+  <SolidColorBrush x:Key="DangerFg" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="WarnBg" Color="#FFFFF4CE" />
+  <SolidColorBrush x:Key="WarnFg" Color="#FF5C4400" />
+  <SolidColorBrush x:Key="OkBg" Color="#FFDDF4E4" />
+  <SolidColorBrush x:Key="OkFg" Color="#FF0F5323" />
+  <SolidColorBrush x:Key="CardBg" Color="#FFF0F3F6" />
+  <SolidColorBrush x:Key="ProdBg" Color="#FFB00020" />
+  <SolidColorBrush x:Key="UatBg" Color="#FFB26A00" />
+  <SolidColorBrush x:Key="DevBg" Color="#FF1F7A3A" />
+  <SolidColorBrush x:Key="UnknownBg" Color="#FF6E40C9" />
+  <SolidColorBrush x:Key="SelBg" Color="#FFDCEBFF" />
+</ResourceDictionary>

@@ -1,0 +1,282 @@
+using Bridge.Core.Api;
+using Bridge.Core.Contracts;
+using Bridge.Core.Models;
+using Bridge.Core.Util;
+using Bridge.Governance;
+using Bridge.Tests.Shared;
+
+namespace Bridge.UnitTests;
+
+public class PolicyTests : IDisposable
+{
+    private readonly TestRuntime _t = new();
+    private readonly AgentIdentity _agent;
+    private readonly AgentTask _task;
+
+    public PolicyTests()
+    {
+        (_agent, _) = _t.PairAgent();
+        _task = _t.Runtime.Tasks.Begin(_agent, "unit test", _t.Profile.Id, null, null);
+    }
+
+    public void Dispose() => _t.Dispose();
+
+    private PolicyContext Ctx(ActionType type, ElementInfo? el = null, string? url = null, OperatingMode? mode = null, bool stopped = false,
+        AgentTask? task = null, bool noTask = false, BrowserProfile? profile = null, bool confirmed = true, string? origin = null) => new()
+    {
+        Agent = _agent, Task = noTask ? null : task ?? _task, Type = type,
+        Action = new BrowserActionRequest { Type = type, Url = url, Key = type == ActionType.Key ? "Enter" : null },
+        Profile = profile ?? _t.Profile, ProfileConfirmed = confirmed, Tab = _t.Browser.GetTab("tab-1"), Element = el,
+        TargetOrigin = origin ?? (url is not null ? OriginUtil.GetOrigin(url) : "http://127.0.0.1:5199"), Mode = mode ?? OperatingMode.Supervised,
+        EmergencyStopped = stopped,
+    };
+
+    private static ElementInfo Button(string name) => new() { Ref = "g1:e1", Tag = "button", Role = "button", Name = name };
+
+    [Fact]
+    public void Emergency_stop_beats_everything_including_leases()
+    {
+        _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = _agent, ProfileIds = [_t.Profile.Id], Acknowledged = true }, "op");
+        var d = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Screenshot, stopped: true));
+        Assert.Equal(PolicyEffect.Deny, d.Effect);
+        Assert.Equal(ErrorCodes.EmergencyStop, d.ErrorCode);
+    }
+
+    [Fact]
+    public void Hard_restriction_beats_unrestricted_lease()
+    {
+        _t.Runtime.Leases.Restrictions = new HardRestrictions { ProhibitedActionTypes = [ActionType.Cdp] };
+        _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = _agent, ProfileIds = [_t.Profile.Id], Acknowledged = true }, "op");
+        var d = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Cdp));
+        Assert.Equal(ErrorCodes.HardRestriction, d.ErrorCode);
+    }
+
+    [Fact]
+    public void Lease_allows_privileged_script_but_not_out_of_scope_origin()
+    {
+        _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = _agent, ProfileIds = [_t.Profile.Id], Acknowledged = true }, "op");
+        Assert.Equal(PolicyEffect.Allow, _t.Runtime.Policy.Evaluate(Ctx(ActionType.ExecuteScript)).Effect);
+        var outside = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Navigate, url: "https://evil.example/"));
+        Assert.Equal(ErrorCodes.OriginNotAllowed, outside.ErrorCode); // scope check precedes lease
+    }
+
+    [Fact]
+    public void Lease_for_other_agent_does_not_apply()
+    {
+        var (other, _) = _t.PairAgent("other");
+        _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = other, ProfileIds = [_t.Profile.Id], Acknowledged = true }, "op");
+        var d = _t.Runtime.Policy.Evaluate(Ctx(ActionType.ExecuteScript));
+        Assert.Equal(ErrorCodes.PrivilegedCapability, d.ErrorCode);
+    }
+
+    [Fact]
+    public void Explicit_deny_beats_allow_rule()
+    {
+        _t.Runtime.Rules.SavePersistent(new PolicyRule { Id = "allow-save", Name = "allow save", Effect = PolicyEffect.Allow, TargetNamePattern = "^Save$", MaxRisk = RiskLevel.Medium }, "op");
+        _t.Runtime.Rules.SavePersistent(new PolicyRule { Id = "deny-save", Name = "deny save", Effect = PolicyEffect.Deny, TargetNamePattern = "Save" }, "op");
+        var d = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Click, Button("Save")));
+        Assert.Equal(PolicyEffect.Deny, d.Effect);
+        Assert.Equal("deny-save", d.MatchedRuleId);
+    }
+
+    [Fact]
+    public void Allow_rule_permits_medium_but_never_unknown()
+    {
+        _t.Runtime.Rules.SavePersistent(new PolicyRule { Id = "allow-any", Name = "allow clicks", Effect = PolicyEffect.Allow, ActionTypes = [ActionType.Click], MaxRisk = RiskLevel.Medium }, "op");
+        Assert.Equal(PolicyEffect.Allow, _t.Runtime.Policy.Evaluate(Ctx(ActionType.Click, Button("Save"))).Effect);
+        var unknown = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Click, new ElementInfo { Ref = "x", Tag = "div", Role = "button", Name = "Frobnicate" }));
+        Assert.Equal(RiskLevel.Unknown, unknown.Risk);
+        Assert.Equal(PolicyEffect.RequireApproval, unknown.Effect);
+    }
+
+    [Fact]
+    public void Allow_rule_without_explicit_type_cannot_allow_script()
+    {
+        _t.Runtime.Rules.SavePersistent(new PolicyRule { Id = "broad", Name = "broad", Effect = PolicyEffect.Allow, MaxRisk = RiskLevel.Critical - 1 }, "op");
+        Assert.Equal(ErrorCodes.PrivilegedCapability, _t.Runtime.Policy.Evaluate(Ctx(ActionType.ExecuteScript)).ErrorCode);
+    }
+
+    [Fact]
+    public void Unknown_risk_requires_approval_and_supervised_is_default()
+    {
+        Assert.Equal(OperatingMode.Supervised, _t.Runtime.Governance.Mode);
+        var d = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Click, null));
+        Assert.Equal(RiskLevel.Unknown, d.Risk);
+        Assert.Equal(PolicyEffect.RequireApproval, d.Effect);
+    }
+
+    [Theory]
+    [InlineData("Delete record", RiskLevel.High)]
+    [InlineData("Remove user", RiskLevel.High)]
+    [InlineData("Deploy to production", RiskLevel.High)]
+    [InlineData("Save", RiskLevel.Medium)]
+    [InlineData("Frobnicate", RiskLevel.Unknown)]
+    public void Click_risk_uses_resolved_element_name(string name, RiskLevel expected)
+    {
+        var (risk, _) = RiskClassifier.Classify(Ctx(ActionType.Click, Button(name)));
+        Assert.Equal(expected, risk);
+    }
+
+    [Fact]
+    public void Page_risk_hint_can_raise_but_not_lower()
+    {
+        var lowered = Button("Delete record") with { RiskHint = "safe" };
+        Assert.Equal(RiskLevel.High, RiskClassifier.Classify(Ctx(ActionType.Click, lowered)).Item1);
+        var raised = new ElementInfo { Ref = "x", Tag = "a", Href = "http://127.0.0.1:5199/x", Name = "Open", RiskHint = "critical" };
+        Assert.Equal(RiskLevel.Critical, RiskClassifier.Classify(Ctx(ActionType.Click, raised)).Item1);
+    }
+
+    [Fact]
+    public void Get_navigation_to_action_like_url_is_high_risk()
+    {
+        var (risk, reason) = RiskClassifier.Classify(Ctx(ActionType.Navigate, url: "http://127.0.0.1:5199/contacts/delete?id=3"));
+        Assert.Equal(RiskLevel.High, risk);
+        Assert.Contains("GET", reason);
+    }
+
+    [Fact]
+    public void Production_raises_medium_to_high()
+    {
+        var prod = _t.Profile with { Environment = EnvironmentKind.Prod };
+        Assert.Equal(RiskLevel.High, RiskClassifier.Classify(Ctx(ActionType.Click, Button("Save"), profile: prod)).Item1);
+        Assert.Equal(RiskLevel.Critical, RiskClassifier.Classify(Ctx(ActionType.Click, Button("Delete"), profile: prod)).Item1);
+    }
+
+    [Fact]
+    public void Read_only_allows_observation_and_safe_navigation_only()
+    {
+        Assert.Equal(PolicyEffect.Allow, _t.Runtime.Policy.Evaluate(Ctx(ActionType.Screenshot, mode: OperatingMode.ReadOnly)).Effect);
+        Assert.Equal(PolicyEffect.Allow, _t.Runtime.Policy.Evaluate(Ctx(ActionType.Navigate, url: "http://127.0.0.1:5199/contacts.html", mode: OperatingMode.ReadOnly)).Effect);
+        var fill = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Fill, Button("x") with { Tag = "input" }, mode: OperatingMode.ReadOnly));
+        Assert.Equal(ErrorCodes.ModeDenied, fill.ErrorCode);
+    }
+
+    [Fact]
+    public void Trusted_allows_medium_but_gates_destructive()
+    {
+        Assert.Equal(PolicyEffect.Allow, _t.Runtime.Policy.Evaluate(Ctx(ActionType.Click, Button("Save"), mode: OperatingMode.Trusted)).Effect);
+        Assert.Equal(PolicyEffect.RequireApproval, _t.Runtime.Policy.Evaluate(Ctx(ActionType.Click, Button("Delete record"), mode: OperatingMode.Trusted)).Effect);
+    }
+
+    [Fact]
+    public void Mutating_actions_require_an_active_task_owned_by_the_agent()
+    {
+        Assert.Equal(ErrorCodes.TaskRequired, _t.Runtime.Policy.Evaluate(Ctx(ActionType.Click, Button("Save"), noTask: true)).ErrorCode);
+        var (other, _) = _t.PairAgent("other");
+        var otherTask = _t.Runtime.Tasks.Begin(other, "theirs", _t.Profile.Id, null, null);
+        Assert.Equal(ErrorCodes.OutOfScope, _t.Runtime.Policy.Evaluate(Ctx(ActionType.Click, Button("Save"), task: otherTask)).ErrorCode);
+    }
+
+    [Fact]
+    public void Unconfirmed_profile_blocks_everything()
+    {
+        var d = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Screenshot, confirmed: false));
+        Assert.Equal(ErrorCodes.ProfileNotConfirmed, d.ErrorCode);
+    }
+
+    [Fact]
+    public void Non_web_schemes_are_prohibited()
+    {
+        var d = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Navigate, url: "file:///C:/Windows/win.ini", origin: "file:"));
+        Assert.Equal(PolicyEffect.Deny, d.Effect);
+        Assert.Equal(RiskLevel.Prohibited, d.Risk);
+    }
+
+    [Fact]
+    public void Evaluation_trail_records_the_documented_order()
+    {
+        var d = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Click, Button("Save")));
+        var steps = d.Trail.Select(s => s[0]).Where(char.IsDigit).ToList();
+        Assert.Equal(steps.OrderBy(x => x).ToList(), steps);
+        Assert.StartsWith("1", d.Trail[0]);
+    }
+
+    [Fact]
+    public void Operator_classification_rule_assigns_risk_for_known_controls()
+    {
+        _t.Runtime.Rules.SavePersistent(new PolicyRule { Id = "classify", Name = "Frobnicate is low", Effect = PolicyEffect.RequireApproval, TargetNamePattern = "^Frobnicate$", AssignRisk = RiskLevel.Low }, "op");
+        var d = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Click, new ElementInfo { Ref = "x", Tag = "div", Role = "button", Name = "Frobnicate" }));
+        Assert.Equal(RiskLevel.Low, d.Risk);
+        Assert.Equal(PolicyEffect.RequireApproval, d.Effect); // RequireApproval effect still forces a prompt
+    }
+}
+
+public class LeaseTests : IDisposable
+{
+    private readonly TestRuntime _t = new();
+    public void Dispose() => _t.Dispose();
+
+    [Fact]
+    public void Lease_expires_on_monotonic_clock_even_if_wall_clock_moves_back()
+    {
+        var (agent, _) = _t.PairAgent();
+        var lease = _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [_t.Profile.Id], Acknowledged = true, Duration = TimeSpan.FromMinutes(15) }, "op");
+        Assert.True(_t.Runtime.Leases.IsValid(lease));
+        _t.Clock.Advance(TimeSpan.FromMinutes(14));
+        _t.Clock.SetWallClock(_t.Clock.UtcNow - TimeSpan.FromHours(5)); // wall clock rollback must not extend lease
+        Assert.True(_t.Runtime.Leases.IsValid(lease));
+        _t.Clock.Advance(TimeSpan.FromMinutes(1.01));
+        Assert.False(_t.Runtime.Leases.IsValid(lease));
+        Assert.Empty(_t.Runtime.Leases.Active);
+    }
+
+    [Fact]
+    public void Grant_requires_acknowledgement_and_typed_confirmation_for_prod_or_global()
+    {
+        var (agent, _) = _t.PairAgent();
+        Assert.Throws<InvalidOperationException>(() => _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [_t.Profile.Id] }, "op"));
+        Assert.Throws<InvalidOperationException>(() => _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, Global = true, Acknowledged = true }, "op"));
+        var ok = _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, Global = true, Acknowledged = true, TypedConfirmation = "UNRESTRICTED" }, "op");
+        Assert.True(ok.Global);
+        var prod = _t.Profile with { Id = "prod", Environment = EnvironmentKind.Prod };
+        _t.Profiles.Save(prod);
+        Assert.Throws<InvalidOperationException>(() => _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = ["prod"], Acknowledged = true }, "op"));
+    }
+
+    [Fact]
+    public void Task_lease_revoked_when_task_completes_and_agent_disconnect_revokes()
+    {
+        var (agent, _) = _t.PairAgent();
+        var task = _t.Runtime.Tasks.Begin(agent, "x", _t.Profile.Id, null, null);
+        _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [_t.Profile.Id], Acknowledged = true, DurationKind = LeaseDuration.Task, TaskId = task.Id }, "op");
+        Assert.Single(_t.Runtime.Leases.Active);
+        _t.Runtime.Tasks.Complete(agent, task.Id, "done");
+        Assert.Empty(_t.Runtime.Leases.Active);
+
+        _t.Runtime.Agents.Touch(agent.Id);
+        _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [_t.Profile.Id], Acknowledged = true, DurationKind = LeaseDuration.Session }, "op");
+        _t.Clock.Advance(TimeSpan.FromMinutes(3));
+        _t.Runtime.Tick();
+        Assert.Empty(_t.Runtime.Leases.Active);
+    }
+
+    [Fact]
+    public void Profile_switch_revokes_non_global_leases_and_resets_trusted()
+    {
+        var (agent, _) = _t.PairAgent();
+        _t.Runtime.Governance.SetMode(OperatingMode.Trusted, "op");
+        _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [_t.Profile.Id], Acknowledged = true }, "op");
+        var other = _t.Profile with { Id = "other" };
+        _t.Profiles.Save(other);
+        _t.Runtime.Governance.SetProfile(other, true, "op");
+        Assert.Empty(_t.Runtime.Leases.Active);
+        Assert.Equal(OperatingMode.Supervised, _t.Runtime.Governance.Mode);
+    }
+
+    [Fact]
+    public void Unrestricted_cannot_be_set_as_a_mode()
+    {
+        Assert.Throws<InvalidOperationException>(() => _t.Runtime.Governance.SetMode(OperatingMode.Unrestricted, "op"));
+    }
+
+    [Fact]
+    public void Agent_reconnection_resets_trusted_to_supervised()
+    {
+        var (agent, token) = _t.PairAgent();
+        _t.Runtime.Agents.Authenticate(token);
+        _t.Runtime.Governance.SetMode(OperatingMode.Trusted, "op");
+        _t.Clock.Advance(TimeSpan.FromMinutes(5));
+        _t.Runtime.Agents.Authenticate(token); // reconnect after idle window
+        Assert.Equal(OperatingMode.Supervised, _t.Runtime.Governance.Mode);
+    }
+}

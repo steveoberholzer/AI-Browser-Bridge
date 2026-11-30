@@ -1,0 +1,6 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Duplicate labels - Fixture</title><style>body{font-family:Segoe UI,system-ui,sans-serif;margin:2rem;max-width:900px;color:#1b1b1f}nav a{margin-right:.8rem}label{display:block;margin:.6rem 0 .2rem}input,select,textarea{padding:.35rem;min-width:260px}button{margin:.6rem .4rem 0 0;padding:.4rem .9rem}.card{border:1px solid #ccc;border-radius:6px;padding:1rem;margin:1rem 0}#status{margin-top:1rem;font-weight:600}</style></head><body><nav><a href="/">Home</a><a href="/form.html">Form</a><a href="/contacts.html">Contacts</a><a href="/spa.html">SPA</a><a href="/iframe.html">Frames</a><a href="/shadow.html">Shadow DOM</a><a href="/login.html">Login</a></nav>
+<h1>Duplicate labels</h1>
+<section class="card" aria-label="Billing"><h2>Billing</h2><label>Name <input name="billing-name"></label><button onclick="out.textContent='Saved billing'">Save</button></section>
+<section class="card" aria-label="Shipping"><h2>Shipping</h2><label>Name <input name="shipping-name"></label><button onclick="out.textContent='Saved shipping'">Save</button></section>
+<p id="out" role="status"></p>
+</body></html>

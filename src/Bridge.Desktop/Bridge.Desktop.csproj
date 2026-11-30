@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>AiBrowserBridge</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Bridge.Core\Bridge.Core.csproj" />
+    <ProjectReference Include="..\Bridge.Browser\Bridge.Browser.csproj" />
+    <ProjectReference Include="..\Bridge.Api\Bridge.Api.csproj" />
+    <ProjectReference Include="..\Bridge.Governance\Bridge.Governance.csproj" />
+    <ProjectReference Include="..\Bridge.Recording\Bridge.Recording.csproj" />
+    <ProjectReference Include="..\Bridge.Knowledge\Bridge.Knowledge.csproj" />
+    <ProjectReference Include="..\Bridge.Operator\Bridge.Operator.csproj" />
+    <ProjectReference Include="..\Bridge.Audit\Bridge.Audit.csproj" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+</Project>

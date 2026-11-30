@@ -1,0 +1,857 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Reflection;
+using System.Text.Json;
+using System.Windows.Threading;
+using Bridge.Core.Api;
+using Bridge.Core.Contracts;
+using Bridge.Core.Models;
+using Bridge.Core.Util;
+using Microsoft.Extensions.Logging;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+
+namespace Bridge.Browser;
+
+/// <summary>Operator prompts the browser needs; implemented by the desktop. Defaults must deny.</summary>
+public interface IBrowserHostPrompts
+{
+    Task<bool> ConfirmDownloadAsync(string profileName, string url, string fileName);
+    Task<bool> ConfirmPermissionAsync(string origin, string permission);
+    void Notify(string message, bool warning);
+}
+
+public sealed class BrowserOptions
+{
+    public bool CaptureResponseHeaders { get; set; }
+    public bool BlockMutatingRequestsInReadOnly { get; set; } = true;
+    public bool DevToolsEnabledForOperator { get; set; } = true;
+    public TimeSpan NavigationTimeout { get; set; } = TimeSpan.FromSeconds(30);
+    public int MaxHtmlLength { get; set; } = 500_000;
+}
+
+/// <summary>
+/// WebView2 implementation of <see cref="IBrowserController"/>. Each profile gets its own user data folder and
+/// environment; cookies are never copied between profiles. All engine calls are marshalled to the WPF dispatcher.
+/// No remote debugging port is opened: CDP is used in-process through CallDevToolsProtocolMethodAsync.
+/// </summary>
+public sealed class WebViewBrowserController : IBrowserController
+{
+    private readonly Dispatcher _ui;
+    private readonly IBrowserHostPrompts _prompts;
+    private readonly ILogger _log;
+    private readonly Func<OperatingMode> _mode;
+    private readonly Dictionary<string, CoreWebView2Environment> _environments = [];
+    private readonly string _agentScript;
+    private BrowserProfile? _profile;
+    private bool _recording;
+    private bool _readOnlyFilterActive;
+
+    public WebViewBrowserController(Dispatcher ui, IBrowserHostPrompts prompts, Func<OperatingMode> mode, BrowserOptions options, ILogger<WebViewBrowserController> log)
+    {
+        _ui = ui;
+        _prompts = prompts;
+        _mode = mode;
+        Options = options;
+        _log = log;
+        using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Bridge.Browser.Scripts.bridge-agent.js")
+                      ?? throw new InvalidOperationException("bridge-agent.js resource missing");
+        _agentScript = new StreamReader(s).ReadToEnd();
+    }
+
+    public BrowserOptions Options { get; }
+    public ObservableCollection<BrowserTab> Tabs { get; } = [];
+    public BrowserTab? ActiveTab { get; private set; }
+    public BrowserProfile? Profile => _profile;
+    public string? ActiveProfileId => _profile?.Id;
+    public string? EnvironmentError { get; private set; }
+
+    public event EventHandler<BrowserTab>? TabAdded;
+    public event EventHandler<BrowserTab>? TabRemoved;
+    public event EventHandler<BrowserTab?>? ActiveTabChanged;
+    public event EventHandler<BrowserTab>? TabStateChanged;
+    public event EventHandler<string>? TabCrashed;
+    public event EventHandler<RawCaptureEvent>? RecorderEvent;
+    public event EventHandler<(BrowserTab Tab, string Url, string Title)>? DocumentNavigated;
+
+    public static string ProfileDataFolder(string profileId) => Path.Combine(BridgePaths.ProfilesRoot, profileId, "webview");
+    public static string ProfileDownloadsFolder(string profileId) => Path.Combine(BridgePaths.ProfilesRoot, profileId, "downloads");
+
+    public static string? RuntimeVersion()
+    {
+        try { return CoreWebView2Environment.GetAvailableBrowserVersionString(); }
+        catch (WebView2RuntimeNotFoundException) { return null; }
+    }
+
+    // ------------------------------------------------------------------ marshalling
+
+    private Task<T> OnUi<T>(Func<Task<T>> f) => _ui.CheckAccess() ? f() : _ui.InvokeAsync(f).Task.Unwrap();
+    private Task OnUi(Func<Task> f) => _ui.CheckAccess() ? f() : _ui.InvokeAsync(f).Task.Unwrap();
+    private T OnUiSync<T>(Func<T> f) => _ui.CheckAccess() ? f() : _ui.Invoke(f);
+
+    private BrowserTab RequireTab(string tabId) =>
+        Tabs.FirstOrDefault(t => t.TabId == tabId) ?? throw new BridgeException(ErrorCodes.NotFound, $"Tab {tabId} not found.", 404);
+
+    // ------------------------------------------------------------------ profiles
+
+    /// <summary>Switches to a profile: closes all tabs of the previous profile and opens the new profile's home page.</summary>
+    public Task SwitchProfileAsync(BrowserProfile profile) => OnUi(async () =>
+    {
+        foreach (var t in Tabs.ToList()) CloseTabCore(t);
+        _profile = profile;
+        Directory.CreateDirectory(ProfileDataFolder(profile.Id));
+        Directory.CreateDirectory(ProfileDownloadsFolder(profile.Id));
+        UserOnlyAcl.ApplyToDirectory(Path.Combine(BridgePaths.ProfilesRoot, profile.Id));
+        await CreateTabCoreAsync(profile.HomeUrl, activate: true);
+    });
+
+    private async Task<CoreWebView2Environment> EnvironmentFor(BrowserProfile profile)
+    {
+        if (_environments.TryGetValue(profile.Id, out var env)) return env;
+        var options = new CoreWebView2EnvironmentOptions
+        {
+            // No --remote-debugging-port: CDP is only reachable in-process.
+            AdditionalBrowserArguments = "",
+            AllowSingleSignOnUsingOSPrimaryAccount = false,
+        };
+        try
+        {
+            env = await CoreWebView2Environment.CreateAsync(null, ProfileDataFolder(profile.Id), options);
+        }
+        catch (WebView2RuntimeNotFoundException ex)
+        {
+            EnvironmentError = "Microsoft Edge WebView2 Runtime is not installed.";
+            throw new BridgeException(ErrorCodes.BrowserUnavailable, EnvironmentError + " " + ex.Message, 503);
+        }
+        _environments[profile.Id] = env;
+        return env;
+    }
+
+    /// <summary>Clears cookies, storage and cache for the active profile (sign out of everything).</summary>
+    public Task SignOutAsync() => OnUi(async () =>
+    {
+        var tab = Tabs.FirstOrDefault(t => t.Core is not null);
+        if (tab?.Core is null) return;
+        await tab.Core.Profile.ClearBrowsingDataAsync();
+        foreach (var t in Tabs.ToList()) t.Core?.Navigate("about:blank");
+    });
+
+    /// <summary>Closes tabs and environments for a profile and deletes its browser data folder.</summary>
+    public Task DeleteProfileDataAsync(string profileId) => OnUi(async () =>
+    {
+        if (_profile?.Id == profileId) { foreach (var t in Tabs.ToList()) CloseTabCore(t); _profile = null; }
+        if (_environments.Remove(profileId, out var env))
+        {
+            var exited = new TaskCompletionSource();
+            env.BrowserProcessExited += (_, _) => exited.TrySetResult();
+            await Task.WhenAny(exited.Task, Task.Delay(5000));
+        }
+        var root = Path.Combine(BridgePaths.ProfilesRoot, profileId);
+        for (var i = 0; i < 10 && Directory.Exists(root); i++)
+        {
+            try { Directory.Delete(root, true); }
+            catch (IOException) { await Task.Delay(500); }
+            catch (UnauthorizedAccessException) { await Task.Delay(500); }
+        }
+    });
+
+    // ------------------------------------------------------------------ tabs
+
+    public IReadOnlyList<TabInfo> GetTabs() => OnUiSync(() => Tabs.Select(t => t.Info).ToList());
+
+    public TabInfo? GetTab(string tabId) => OnUiSync(() => Tabs.FirstOrDefault(t => t.TabId == tabId)?.Info);
+
+    public Task<TabInfo> CreateTabAsync(string? url, CancellationToken ct) => OnUi(async () => (await CreateTabCoreAsync(url, activate: true)).Info);
+
+    public async Task<BrowserTab> CreateTabCoreAsync(string? url, bool activate)
+    {
+        var profile = _profile ?? throw new BridgeException(ErrorCodes.OutOfScope, "No profile selected.", 409);
+        var view = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.White };
+        var tab = new BrowserTab(profile.Id, view);
+        Tabs.Add(tab);
+        TabAdded?.Invoke(this, tab);
+        if (activate) Activate(tab);
+        var env = await EnvironmentFor(profile);
+        await view.EnsureCoreWebView2Async(env);
+        await InitialiseCore(tab, env);
+        if (!string.IsNullOrEmpty(url) && url != "about:blank") NavigateCore(tab, url);
+        return tab;
+    }
+
+    private async Task InitialiseCore(BrowserTab tab, CoreWebView2Environment env)
+    {
+        var core = tab.Core!;
+        var s = core.Settings;
+        s.AreHostObjectsAllowed = false;
+        s.IsWebMessageEnabled = true;
+        s.AreDevToolsEnabled = Options.DevToolsEnabledForOperator;
+        s.IsStatusBarEnabled = true;
+        s.IsPasswordAutosaveEnabled = false;
+        s.IsGeneralAutofillEnabled = false;
+        s.AreDefaultScriptDialogsEnabled = true;
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(_agentScript);
+
+        core.NavigationStarting += (_, e) =>
+        {
+            if (OriginUtil.IsNonWebScheme(e.Uri) && !e.Uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase) && !e.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                e.Cancel = true; // file:, ms-settings:, javascript: and other non-web schemes are not opened
+                _prompts.Notify($"Blocked navigation to non-web URL {Redactor.RedactUrl(e.Uri)}", true);
+                return;
+            }
+            tab.ResetDiagnosticsForNavigation();
+            tab.Update(i => i with { DocumentGeneration = i.DocumentGeneration + 1, IsLoading = true, LastNavigationError = null, Url = e.Uri, Origin = OriginUtil.GetOrigin(e.Uri) });
+            TabStateChanged?.Invoke(this, tab);
+        };
+        core.SourceChanged += (_, e) =>
+        {
+            var url = core.Source;
+            // Same-document navigations (SPA pushState, fragments) also invalidate element references.
+            tab.Update(i => i with { Url = url, Origin = OriginUtil.GetOrigin(url), DocumentGeneration = e.IsNewDocument ? i.DocumentGeneration : i.DocumentGeneration + 1 });
+            TabStateChanged?.Invoke(this, tab);
+        };
+        core.DocumentTitleChanged += (_, _) => { tab.Update(i => i with { Title = core.DocumentTitle }); TabStateChanged?.Invoke(this, tab); };
+        core.NavigationCompleted += (_, e) =>
+        {
+            string? error = null;
+            if (!e.IsSuccess)
+            {
+                error = e.WebErrorStatus switch
+                {
+                    CoreWebView2WebErrorStatus.OperationCanceled => null,
+                    CoreWebView2WebErrorStatus.CertificateCommonNameIsIncorrect or CoreWebView2WebErrorStatus.CertificateExpired or
+                        CoreWebView2WebErrorStatus.ClientCertificateContainsErrors or CoreWebView2WebErrorStatus.CertificateRevoked or
+                        CoreWebView2WebErrorStatus.CertificateIsInvalid => $"TLS certificate error ({e.WebErrorStatus}). The bridge never bypasses certificate errors.",
+                    _ when e.HttpStatusCode >= 400 => $"The server returned HTTP {e.HttpStatusCode}.",
+                    _ => $"Navigation failed: {e.WebErrorStatus}",
+                };
+            }
+            tab.Update(i => i with { IsLoading = false, LastNavigationError = error, Url = core.Source, Origin = OriginUtil.GetOrigin(core.Source), Title = core.DocumentTitle });
+            tab.CompleteNavigation(e);
+            TabStateChanged?.Invoke(this, tab);
+            if (e.IsSuccess) DocumentNavigated?.Invoke(this, (tab, core.Source, core.DocumentTitle));
+            if (error is not null) _prompts.Notify(error, true);
+        };
+        core.DOMContentLoaded += (_, _) => { if (_recording) _ = SetRecordingInTab(tab, true); };
+        core.NewWindowRequested += async (_, e) =>
+        {
+            var deferral = e.GetDeferral();
+            try
+            {
+                var newTab = await CreateTabCoreAsync(null, activate: true);
+                e.NewWindow = newTab.Core;
+                e.Handled = true;
+            }
+            catch (Exception ex)
+            {
+                _log.LogWarning(ex, "New window failed");
+                e.Handled = true; // never let an unmanaged popup window open
+            }
+            finally { deferral.Complete(); }
+        };
+        core.PermissionRequested += async (_, e) =>
+        {
+            var deferral = e.GetDeferral();
+            try
+            {
+                var allowed = await _prompts.ConfirmPermissionAsync(OriginUtil.GetOrigin(e.Uri), e.PermissionKind.ToString());
+                e.State = allowed ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+            }
+            catch { e.State = CoreWebView2PermissionState.Deny; }
+            finally { deferral.Complete(); }
+        };
+        core.ServerCertificateErrorDetected += (_, e) =>
+        {
+            e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; // never ignore TLS errors
+            _prompts.Notify($"Certificate error for {Redactor.RedactUrl(e.RequestUri)}: {e.ErrorStatus}. The request was cancelled.", true);
+        };
+        core.DownloadStarting += async (_, e) =>
+        {
+            var deferral = e.GetDeferral();
+            try
+            {
+                var name = Path.GetFileName(e.ResultFilePath);
+                var ok = await _prompts.ConfirmDownloadAsync(_profile?.DisplayName ?? "", Redactor.RedactUrl(e.DownloadOperation.Uri) ?? "", name);
+                if (!ok) e.Cancel = true;
+                else
+                {
+                    var dir = ProfileDownloadsFolder(tab.ProfileId);
+                    Directory.CreateDirectory(dir);
+                    e.ResultFilePath = Path.Combine(dir, name);
+                    e.Handled = true;
+                }
+            }
+            catch { e.Cancel = true; }
+            finally { deferral.Complete(); }
+        };
+        core.ProcessFailed += (_, e) =>
+        {
+            tab.Crashed = true;
+            tab.Update(i => i with { DocumentGeneration = i.DocumentGeneration + 1, IsLoading = false, CrashCount = i.CrashCount + 1, LastNavigationError = $"Browser process failed ({e.ProcessFailedKind}). Pending actions were not replayed; reload manually." });
+            tab.CancelNavigationWait();
+            TabCrashed?.Invoke(this, tab.TabId);
+            TabStateChanged?.Invoke(this, tab);
+            _prompts.Notify($"The page in {tab.Title} crashed ({e.ProcessFailedKind}). In-flight agent actions are marked outcome unknown.", true);
+        };
+        core.WebMessageReceived += (_, e) => OnWebMessage(e.WebMessageAsJson);
+        core.FrameCreated += (_, e) =>
+        {
+            var frame = e.Frame;
+            tab.Frames.Add(frame);
+            frame.WebMessageReceived += (_, m) => OnWebMessage(m.WebMessageAsJson);
+            frame.DOMContentLoaded += (_, _) => { if (_recording) _ = SafeFrameScript(frame, "window.__aibb && window.__aibb.setRecording(true)"); };
+            frame.Destroyed += (_, _) => tab.Frames.Remove(frame);
+        };
+        core.WebResourceRequested += (_, e) =>
+        {
+            if (!_readOnlyFilterActive || _mode() != OperatingMode.ReadOnly) return;
+            var method = e.Request.Method.ToUpperInvariant();
+            if (method is "GET" or "HEAD" or "OPTIONS") return;
+            e.Response = env.CreateWebResourceResponse(null, 403, "Blocked by AI Browser Bridge (Read Only)", "Content-Type: text/plain");
+            tab.Network.Add(new NetworkEntry { StartedUtc = DateTimeOffset.UtcNow, Method = method, Url = Redactor.RedactUrl(e.Request.Uri) ?? "", Status = 403, Blocked = true, Error = "Blocked: mutating HTTP method in Read Only mode" });
+        };
+        if (_readOnlyFilterActive) AddReadOnlyFilter(core);
+
+        await EnableDiagnostics(tab);
+        tab.Initialised = true;
+    }
+
+    private async Task EnableDiagnostics(BrowserTab tab)
+    {
+        var core = tab.Core!;
+        try
+        {
+            await core.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
+            await core.CallDevToolsProtocolMethodAsync("Network.enable", "{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0}");
+            await core.CallDevToolsProtocolMethodAsync("Log.enable", "{}");
+        }
+        catch (Exception ex) { _log.LogWarning(ex, "CDP diagnostics unavailable"); return; }
+
+        core.GetDevToolsProtocolEventReceiver("Runtime.consoleAPICalled").DevToolsProtocolEventReceived += (_, e) =>
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(e.ParameterObjectAsJson);
+                var root = doc.RootElement;
+                var level = root.GetProperty("type").GetString() ?? "log";
+                var text = string.Join(" ", root.GetProperty("args").EnumerateArray().Select(a =>
+                    a.TryGetProperty("value", out var v) ? v.ToString() : a.TryGetProperty("description", out var d) ? d.GetString() : a.GetProperty("type").GetString()));
+                tab.Console.Add(new ConsoleEntry(DateTimeOffset.UtcNow, level, Redactor.Truncate(Redactor.RedactText(text), 2000), null));
+            }
+            catch (Exception) { }
+        };
+        core.GetDevToolsProtocolEventReceiver("Runtime.exceptionThrown").DevToolsProtocolEventReceived += (_, e) =>
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(e.ParameterObjectAsJson);
+                var d = doc.RootElement.GetProperty("exceptionDetails");
+                var text = d.TryGetProperty("exception", out var ex) && ex.TryGetProperty("description", out var desc) ? desc.GetString() : d.GetProperty("text").GetString();
+                tab.Console.Add(new ConsoleEntry(DateTimeOffset.UtcNow, "exception", Redactor.Truncate(Redactor.RedactText(text), 2000), d.TryGetProperty("url", out var u) ? Redactor.RedactUrl(u.GetString()) : null));
+            }
+            catch (Exception) { }
+        };
+        core.GetDevToolsProtocolEventReceiver("Log.entryAdded").DevToolsProtocolEventReceived += (_, e) =>
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(e.ParameterObjectAsJson);
+                var entry = doc.RootElement.GetProperty("entry");
+                tab.Console.Add(new ConsoleEntry(DateTimeOffset.UtcNow, entry.GetProperty("level").GetString() ?? "info",
+                    Redactor.Truncate(Redactor.RedactText(entry.GetProperty("text").GetString()), 2000), entry.TryGetProperty("url", out var u) ? Redactor.RedactUrl(u.GetString()) : null));
+            }
+            catch (Exception) { }
+        };
+        core.GetDevToolsProtocolEventReceiver("Network.requestWillBeSent").DevToolsProtocolEventReceived += (_, e) =>
+        {
+            try { using var doc = JsonDocument.Parse(e.ParameterObjectAsJson); tab.OnRequestWillBeSent(doc.RootElement); } catch (Exception) { }
+        };
+        core.GetDevToolsProtocolEventReceiver("Network.responseReceived").DevToolsProtocolEventReceived += (_, e) =>
+        {
+            try { using var doc = JsonDocument.Parse(e.ParameterObjectAsJson); tab.OnResponseReceived(doc.RootElement, Options.CaptureResponseHeaders); } catch (Exception) { }
+        };
+        core.GetDevToolsProtocolEventReceiver("Network.loadingFinished").DevToolsProtocolEventReceived += (_, e) =>
+        {
+            try { using var doc = JsonDocument.Parse(e.ParameterObjectAsJson); tab.OnLoadingFinished(doc.RootElement, null); } catch (Exception) { }
+        };
+        core.GetDevToolsProtocolEventReceiver("Network.loadingFailed").DevToolsProtocolEventReceived += (_, e) =>
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(e.ParameterObjectAsJson);
+                var r = doc.RootElement;
+                tab.OnLoadingFinished(r, r.TryGetProperty("errorText", out var t) ? t.GetString() : "failed", r.TryGetProperty("blockedReason", out JsonElement _));
+            }
+            catch (Exception) { }
+        };
+    }
+
+    private void OnWebMessage(string json)
+    {
+        if (!_recording || json.Length > 32_000) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("__aibb", out var tag) || tag.GetString() != "rec") return;
+            var raw = JsonSerializer.Deserialize<RawCaptureEvent>(json, BridgeJson.Options);
+            if (raw is not null) RecorderEvent?.Invoke(this, raw);
+        }
+        catch (JsonException) { }
+    }
+
+    public void Activate(BrowserTab tab)
+    {
+        foreach (var t in Tabs) t.Update(i => i with { IsActive = t == tab });
+        ActiveTab = tab;
+        ActiveTabChanged?.Invoke(this, tab);
+    }
+
+    public void CloseTab(BrowserTab tab) => _ui.Invoke(() =>
+    {
+        var idx = Tabs.IndexOf(tab);
+        CloseTabCore(tab);
+        if (ActiveTab == tab || ActiveTab is null)
+        {
+            var next = Tabs.Count == 0 ? null : Tabs[Math.Clamp(idx, 0, Tabs.Count - 1)];
+            if (next is not null) Activate(next);
+            else { ActiveTab = null; ActiveTabChanged?.Invoke(this, null); }
+        }
+    });
+
+    private void CloseTabCore(BrowserTab tab)
+    {
+        tab.CancelNavigationWait();
+        tab.BumpGeneration();
+        Tabs.Remove(tab);
+        TabRemoved?.Invoke(this, tab);
+        try { tab.View.Dispose(); } catch (Exception ex) { _log.LogDebug(ex, "Dispose webview"); }
+        if (ActiveTab == tab) ActiveTab = null;
+    }
+
+    /// <summary>Operator reload; clears the crashed flag so agents can use the tab again.</summary>
+    public void ReloadTab(BrowserTab tab)
+    {
+        tab.Crashed = false;
+        tab.Core?.Reload();
+    }
+
+    /// <summary>Operator navigation from the address bar (not an agent action).</summary>
+    public void NavigateCore(BrowserTab tab, string input)
+    {
+        var url = NormaliseUrl(input);
+        if (url is null) { _prompts.Notify("Not a valid http(s) address.", true); return; }
+        tab.Core?.Navigate(url);
+    }
+
+    public static string? NormaliseUrl(string input)
+    {
+        input = input.Trim();
+        if (input == "about:blank") return input;
+        if (!input.Contains("://")) input = (input.StartsWith("localhost") || input.StartsWith("127.0.0.1") ? "http://" : "https://") + input;
+        return Uri.TryCreate(input, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" ? u.ToString() : null;
+    }
+
+    // ------------------------------------------------------------------ recording
+
+    public Task SetRecordingAsync(bool on) => OnUi(async () =>
+    {
+        _recording = on;
+        foreach (var t in Tabs.Where(t => t.Core is not null)) await SetRecordingInTab(t, on);
+    });
+
+    private async Task SetRecordingInTab(BrowserTab tab, bool on)
+    {
+        var js = $"window.__aibb && window.__aibb.setRecording({(on ? "true" : "false")})";
+        try { await tab.Core!.ExecuteScriptAsync(js); } catch (Exception) { }
+        foreach (var f in tab.Frames.ToList()) await SafeFrameScript(f, js);
+    }
+
+    private static async Task SafeFrameScript(CoreWebView2Frame frame, string js)
+    {
+        try { await frame.ExecuteScriptAsync(js); } catch (Exception) { }
+    }
+
+    // ------------------------------------------------------------------ read-only request blocking
+
+    public Task SetReadOnlyBlockingAsync(bool on) => OnUi(() =>
+    {
+        on &= Options.BlockMutatingRequestsInReadOnly;
+        if (on == _readOnlyFilterActive) return Task.CompletedTask;
+        _readOnlyFilterActive = on;
+        foreach (var t in Tabs.Where(t => t.Core is not null))
+        {
+            if (on) AddReadOnlyFilter(t.Core!);
+            else t.Core!.RemoveWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+        }
+        return Task.CompletedTask;
+    });
+
+    private static void AddReadOnlyFilter(CoreWebView2 core) =>
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+
+    // ------------------------------------------------------------------ script helpers
+
+    private static string J(object? o) => JsonSerializer.Serialize(o, BridgeJson.Options);
+
+    private async Task<JsonElement> Agent(BrowserTab tab, string call)
+    {
+        var core = tab.Core ?? throw new BridgeException(ErrorCodes.BrowserUnavailable, "Tab is not initialised.", 503);
+        string raw;
+        try { raw = await core.ExecuteScriptAsync($"(() => {{ if (!window.__aibb) return {{ error: 'SCRIPT_ERROR', message: 'Bridge page agent is not available in this document.' }}; return window.__aibb.{call}; }})()"); }
+        catch (Exception ex) { throw new BridgeException(ErrorCodes.ScriptError, "Page script failed: " + ex.Message, 500); }
+        var el = JsonDocument.Parse(raw).RootElement.Clone();
+        if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty("error", out var err))
+        {
+            var code = err.GetString() ?? ErrorCodes.ScriptError;
+            var status = code switch { ErrorCodes.StaleElement or ErrorCodes.AmbiguousTarget => 409, ErrorCodes.ElementNotFound => 404, ErrorCodes.InvalidRequest => 400, _ => 422 };
+            object? details = null;
+            if (el.TryGetProperty("candidates", out JsonElement c)) details = c.Clone();
+            else if (el.TryGetProperty("options", out JsonElement opts)) details = opts.Clone();
+            throw new BridgeException(code, el.TryGetProperty("message", out JsonElement m) ? m.GetString() ?? code : code, status, details: details);
+        }
+        return el;
+    }
+
+    // ------------------------------------------------------------------ reads
+
+    public Task<TabSnapshot> GetSnapshotAsync(string tabId, int maxTextLength, CancellationToken ct) => OnUi(async () =>
+    {
+        var tab = RequireTab(tabId);
+        var gen = tab.Generation;
+        var el = await Agent(tab, $"snapshot({gen}, {maxTextLength})");
+        var elements = el.GetProperty("elements").Deserialize<List<SnapshotElement>>(BridgeJson.Options) ?? [];
+        elements = elements.Select(e => e with { Value = e.Sensitive ? null : Redactor.RedactText(e.Value), Href = Redactor.RedactUrl(e.Href) }).ToList();
+        var url = el.GetProperty("url").GetString() ?? tab.Url;
+        return new TabSnapshot
+        {
+            TabId = tabId, DocumentGeneration = gen, Url = Redactor.RedactUrl(url) ?? "", Origin = OriginUtil.GetOrigin(url), Title = el.GetProperty("title").GetString() ?? "",
+            Text = Redactor.RedactText(el.GetProperty("text").GetString()) ?? "", TextTruncated = el.GetProperty("textTruncated").GetBoolean(), Elements = elements,
+            Frames = el.GetProperty("frames").Deserialize<List<FrameInfo>>(BridgeJson.Options) ?? [],
+            Limitations = el.GetProperty("limitations").Deserialize<List<string>>() ?? [], CapturedUtc = DateTimeOffset.UtcNow,
+        };
+    });
+
+    public Task<string> GetSanitisedHtmlAsync(string tabId, CancellationToken ct) => OnUi(async () =>
+    {
+        var tab = RequireTab(tabId);
+        var el = await Agent(tab, $"sanitisedHtml({Options.MaxHtmlLength})");
+        return Redactor.RedactText(el.GetString()) ?? "";
+    });
+
+    public Task<byte[]> CaptureScreenshotAsync(string tabId, ScreenshotClip? clip, CancellationToken ct) => OnUi(async () =>
+    {
+        var tab = RequireTab(tabId);
+        var core = tab.Core ?? throw new BridgeException(ErrorCodes.BrowserUnavailable, "Tab is not initialised.", 503);
+        var args = clip is null
+            ? "{\"format\":\"png\"}"
+            : J(new { format = "png", clip = new { x = clip.X, y = clip.Y, width = clip.Width, height = clip.Height, scale = 1 } });
+        try
+        {
+            var call = core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", args);
+            if (await Task.WhenAny(call, Task.Delay(10_000, ct)) == call)
+            {
+                using var doc = JsonDocument.Parse(await call);
+                return Convert.FromBase64String(doc.RootElement.GetProperty("data").GetString()!);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogDebug(ex, "CDP screenshot failed; using preview"); }
+        using var ms = new MemoryStream();
+        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+        return ms.ToArray();
+    });
+
+    public IReadOnlyList<NetworkEntry> GetNetwork(string tabId, string? filter, int max) => OnUiSync(() =>
+    {
+        var tab = RequireTab(tabId);
+        var all = tab.Network.Snapshot();
+        return all.Where(n => filter is null || n.Url.Contains(filter, StringComparison.OrdinalIgnoreCase) || n.Method.Equals(filter, StringComparison.OrdinalIgnoreCase))
+            .TakeLast(max).ToList();
+    });
+
+    public IReadOnlyList<ConsoleEntry> GetConsole(string tabId, int max) => OnUiSync(() => RequireTab(tabId).Console.Snapshot(max));
+
+    public Task<ElementInfo> ResolveTargetAsync(string tabId, ElementTarget target, long expectedGeneration, CancellationToken ct) => OnUi(async () =>
+    {
+        var tab = RequireTab(tabId);
+        if (tab.Generation != expectedGeneration)
+            throw new BridgeException(ErrorCodes.StaleState, "The page changed while resolving the target.", 409, retryable: true);
+        var el = await Agent(tab, $"resolve({J(target)}, {tab.Generation})");
+        var info = el.GetProperty("element").Deserialize<ElementInfo>(BridgeJson.Options)!;
+        return info with { CurrentValue = info.Sensitive ? null : Redactor.RedactText(info.CurrentValue), Href = info.Href, FrameUrl = info.FrameUrl };
+    });
+
+    // ------------------------------------------------------------------ actions
+
+    public Task<ActionExecutionResult> ExecuteAsync(string tabId, BrowserActionRequest action, ElementInfo? resolved, long expectedGeneration, CancellationToken ct) => OnUi(async () =>
+    {
+        var tab = RequireTab(tabId);
+        if (tab.Crashed && !ActionTypeInfo.IsNavigation(action.Type!.Value))
+            return ActionExecutionResult.Fail(ErrorCodes.BrowserCrashed, "The tab's browser process crashed; reload it first.");
+        var needsSameDocument = resolved is not null || action.ExpectedDocumentGeneration is not null;
+        if (needsSameDocument && tab.Generation != expectedGeneration)
+            return ActionExecutionResult.Fail(ErrorCodes.StaleState, $"Document generation changed ({expectedGeneration} → {tab.Generation}) before dispatch; nothing was executed.");
+        var core = tab.Core ?? throw new BridgeException(ErrorCodes.BrowserUnavailable, "Tab is not initialised.", 503);
+        if (action.Type is ActionType.Click or ActionType.Fill or ActionType.Select or ActionType.Key or ActionType.Scroll && ActiveTab != tab)
+        {
+            // Hidden WebView2 views do not receive synthesized input, and the operator should see where the agent acts.
+            Activate(tab);
+            await Task.Delay(300, ct);
+            if (tab.Generation != expectedGeneration && needsSameDocument)
+                return ActionExecutionResult.Fail(ErrorCodes.StaleState, "The page changed while bringing the tab to the front; nothing was executed.");
+        }
+        var gen = tab.Generation;
+        ct.ThrowIfCancellationRequested();
+        switch (action.Type!.Value)
+        {
+            case ActionType.Navigate:
+                return await NavigateAndWait(tab, () => core.Navigate(action.Url!), ct);
+            case ActionType.Back:
+                if (!core.CanGoBack) return ActionExecutionResult.Fail(ErrorCodes.InvalidRequest, "No history to go back to.");
+                return await NavigateAndWait(tab, core.GoBack, ct, sameDocumentOk: true);
+            case ActionType.Forward:
+                if (!core.CanGoForward) return ActionExecutionResult.Fail(ErrorCodes.InvalidRequest, "No forward history.");
+                return await NavigateAndWait(tab, core.GoForward, ct, sameDocumentOk: true);
+            case ActionType.Reload:
+                return await NavigateAndWait(tab, core.Reload, ct);
+            case ActionType.Click:
+                return await Click(tab, action, resolved, gen, ct);
+            case ActionType.Fill:
+                return await Fill(tab, action, resolved!, gen, ct);
+            case ActionType.Select:
+            {
+                var values = action.Values ?? [action.Value!];
+                var r = await Agent(tab, $"select({J(resolved!.Ref)}, {gen}, {J(values)})");
+                return ActionExecutionResult.Ok(r, tab.Info);
+            }
+            case ActionType.Key:
+                if (resolved is not null) await Agent(tab, $"focus({J(resolved.Ref)}, {gen})");
+                await SendKey(core, action.Key!, action.Modifiers);
+                await SettleAfterInput(tab, ct);
+                return ActionExecutionResult.Ok(null, tab.Info);
+            case ActionType.Scroll:
+            {
+                var r = await Agent(tab, $"scroll({J(resolved?.Ref)}, {gen}, {action.DeltaX ?? 0}, {action.DeltaY ?? 0})");
+                return ActionExecutionResult.Ok(r, tab.Info);
+            }
+            case ActionType.Wait:
+                return await Wait(tab, action, ct);
+            case ActionType.Screenshot:
+            {
+                var png = await CaptureScreenshotAsync(tabId, null, ct);
+                return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { contentType = "image/png", bytes = png.Length, base64 = Convert.ToBase64String(png) }), tab.Info);
+            }
+            case ActionType.Inspect:
+            {
+                var r = await Agent(tab, $"inspect({J(resolved!.Ref)}, {gen})");
+                return ActionExecutionResult.Ok(r, tab.Info);
+            }
+            case ActionType.ExecuteScript:
+            {
+                // Privileged: only reachable after governance allowed it (lease or explicit rule).
+                var raw = await core.ExecuteScriptAsync(action.Script!);
+                await SettleAfterInput(tab, ct);
+                return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { result = Redactor.Truncate(Redactor.RedactText(raw), 100_000) }), tab.Info);
+            }
+            case ActionType.Cdp:
+            {
+                var raw = await core.CallDevToolsProtocolMethodAsync(action.CdpMethod!, action.CdpParams?.GetRawText() ?? "{}");
+                return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { result = Redactor.Truncate(Redactor.RedactText(raw), 100_000) }), tab.Info);
+            }
+            default:
+                return ActionExecutionResult.Fail(ErrorCodes.Unsupported, $"Unsupported action {action.Type}.");
+        }
+    });
+
+    private async Task<ActionExecutionResult> NavigateAndWait(BrowserTab tab, Action start, CancellationToken ct, bool sameDocumentOk = false)
+    {
+        var genBefore = tab.Generation;
+        var wait = tab.ExpectNavigation();
+        start();
+        var timeout = Task.Delay(Options.NavigationTimeout, ct);
+        var done = await Task.WhenAny(wait, timeout);
+        if (done != wait)
+        {
+            if (sameDocumentOk && tab.Generation != genBefore) { tab.CancelNavigationWait(); return ActionExecutionResult.Ok(null, tab.Info); }
+            ct.ThrowIfCancellationRequested();
+            return ActionExecutionResult.Fail(ErrorCodes.Timeout, "Navigation did not complete within the timeout; the page may still be loading.", uncertain: true);
+        }
+        var e = await wait;
+        if (e is null) return ActionExecutionResult.Fail(ErrorCodes.NavigationFailed, "Navigation was superseded or the tab crashed.", uncertain: true);
+        if (!e.IsSuccess && e.HttpStatusCode >= 400)
+            return ActionExecutionResult.Fail(ErrorCodes.NavigationFailed, $"The page loaded with HTTP {e.HttpStatusCode}.");
+        if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+            return ActionExecutionResult.Fail(ErrorCodes.NavigationFailed, $"Navigation failed: {e.WebErrorStatus}. Embedded sign-in or conditional access may reject WebView2; the bridge will not bypass it.");
+        return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { httpStatus = e.HttpStatusCode }), tab.Info);
+    }
+
+    private async Task<ActionExecutionResult> Click(BrowserTab tab, BrowserActionRequest action, ElementInfo? resolved, long gen, CancellationToken ct)
+    {
+        var core = tab.Core!;
+        double x, y;
+        if (resolved is null)
+        {
+            if (action.Target?.IsCoordinate != true) return ActionExecutionResult.Fail(ErrorCodes.ElementNotFound, "No target resolved.");
+            x = action.Target.X!.Value; y = action.Target.Y!.Value; // last resort: coordinates
+        }
+        else
+        {
+            var prep = await Agent(tab, $"prepareClick({J(resolved.Ref)}, {gen})");
+            if (prep.GetProperty("obscured").GetBoolean())
+                return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable, $"Element is covered by {prep.GetProperty("obscuredBy").GetString()}; nothing was clicked.");
+            x = prep.GetProperty("x").GetDouble(); y = prep.GetProperty("y").GetDouble();
+        }
+        var genBefore = tab.Generation;
+        var nav = tab.ExpectNavigation();
+        var mods = Modifiers(action.Modifiers);
+        try
+        {
+            await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", J(new { type = "mouseMoved", x, y, modifiers = mods }));
+            await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", J(new { type = "mousePressed", x, y, button = "left", clickCount = 1, modifiers = mods }));
+            await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", J(new { type = "mouseReleased", x, y, button = "left", clickCount = 1, modifiers = mods }));
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "CDP click failed; falling back to DOM click");
+            if (resolved is null) return ActionExecutionResult.Fail(ErrorCodes.BrowserUnavailable, "Input dispatch failed.", uncertain: true);
+            await Agent(tab, $"domClick({J(resolved.Ref)}, {gen})");
+        }
+        // A click may start a document load: wait briefly for it to start, then for it to finish (bounded).
+        // Same-document changes (SPA pushState, fragments) bump the generation but never raise NavigationCompleted.
+        await Task.Delay(250, ct);
+        if (tab.IsLoading)
+        {
+            var finished = await Task.WhenAny(nav, Task.Delay(Options.NavigationTimeout, ct));
+            if (finished != nav && tab.IsLoading)
+                return ActionExecutionResult.Fail(ErrorCodes.Timeout, "Clicked; the resulting navigation did not finish in time.", uncertain: true);
+        }
+        else tab.CancelNavigationWait();
+        await SettleAfterInput(tab, ct);
+        return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { clicked = true, x, y, navigated = tab.Generation != genBefore }), tab.Info);
+    }
+
+    private async Task<ActionExecutionResult> Fill(BrowserTab tab, BrowserActionRequest action, ElementInfo resolved, long gen, CancellationToken ct)
+    {
+        var core = tab.Core!;
+        await Agent(tab, $"focusAndClear({J(resolved.Ref)}, {gen})");
+        var value = action.Value ?? "";
+        try
+        {
+            // Native-like input through CDP so frameworks see real input events.
+            if (value.Length > 0) await core.CallDevToolsProtocolMethodAsync("Input.insertText", J(new { text = value }));
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug(ex, "insertText failed; using value setter");
+            await Agent(tab, $"setValue({J(resolved.Ref)}, {gen}, {J(value)})");
+        }
+        var committed = await Agent(tab, $"commit({J(resolved.Ref)}, {gen})");
+        if (committed.GetProperty("valueLength").GetInt32() != value.Length)
+        {
+            // Some controls reformat or reject input: retry once with the native setter, then report what we observed.
+            await Agent(tab, $"setValue({J(resolved.Ref)}, {gen}, {J(value)})");
+            committed = await Agent(tab, $"commit({J(resolved.Ref)}, {gen})");
+        }
+        await SettleAfterInput(tab, ct);
+        var result = resolved.Sensitive
+            ? JsonSerializer.SerializeToElement(new { filled = true, valueLength = committed.GetProperty("valueLength").GetInt32(), note = "sensitive field: value not echoed" })
+            : committed;
+        return ActionExecutionResult.Ok(result, tab.Info);
+    }
+
+    private static int Modifiers(IReadOnlyList<string>? mods)
+    {
+        var m = 0;
+        foreach (var s in mods ?? [])
+            m |= s.ToLowerInvariant() switch { "alt" => 1, "control" or "ctrl" => 2, "meta" => 4, "shift" => 8, _ => 0 };
+        return m;
+    }
+
+    private static readonly Dictionary<string, (string Code, int Vk, string? Text)> KeyMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Enter"] = ("Enter", 13, "\r"), ["Tab"] = ("Tab", 9, null), ["Escape"] = ("Escape", 27, null), ["Esc"] = ("Escape", 27, null),
+        ["Backspace"] = ("Backspace", 8, null), ["Delete"] = ("Delete", 46, null), ["ArrowUp"] = ("ArrowUp", 38, null),
+        ["ArrowDown"] = ("ArrowDown", 40, null), ["ArrowLeft"] = ("ArrowLeft", 37, null), ["ArrowRight"] = ("ArrowRight", 39, null),
+        ["Home"] = ("Home", 36, null), ["End"] = ("End", 35, null), ["PageUp"] = ("PageUp", 33, null), ["PageDown"] = ("PageDown", 34, null),
+        ["Space"] = ("Space", 32, " "),
+    };
+
+    private static async Task SendKey(CoreWebView2 core, string key, IReadOnlyList<string>? modifiers)
+    {
+        var mods = Modifiers(modifiers);
+        string code; int vk; string? text;
+        if (KeyMap.TryGetValue(key, out var k)) (code, vk, text) = k;
+        else if (key.Length == 1)
+        {
+            var ch = key[0];
+            code = char.IsLetter(ch) ? "Key" + char.ToUpperInvariant(ch) : char.IsDigit(ch) ? "Digit" + ch : "";
+            vk = char.ToUpperInvariant(ch);
+            text = (mods & ~8) == 0 ? key : null;
+        }
+        else throw new BridgeException(ErrorCodes.InvalidRequest, $"Unsupported key '{key}'.");
+        var keyName = key.Equals("Space", StringComparison.OrdinalIgnoreCase) ? " " : key.Equals("Esc", StringComparison.OrdinalIgnoreCase) ? "Escape" : key;
+        await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", J(new { type = text is null ? "rawKeyDown" : "keyDown", key = keyName, code, windowsVirtualKeyCode = vk, nativeVirtualKeyCode = vk, text, unmodifiedText = text, modifiers = mods }));
+        await core.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", J(new { type = "keyUp", key = keyName, code, windowsVirtualKeyCode = vk, nativeVirtualKeyCode = vk, modifiers = mods }));
+    }
+
+    /// <summary>Lets page reactions run (bounded) so the result reflects post-action state.</summary>
+    private static async Task SettleAfterInput(BrowserTab tab, CancellationToken ct)
+    {
+        await Task.Delay(150, ct);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (tab.IsLoading && DateTime.UtcNow < deadline) await Task.Delay(100, ct);
+    }
+
+    private async Task<ActionExecutionResult> Wait(BrowserTab tab, BrowserActionRequest action, CancellationToken ct)
+    {
+        var w = action.Wait!;
+        var timeout = TimeSpan.FromMilliseconds(action.TimeoutMs is > 0 ? action.TimeoutMs.Value : 10_000);
+        var deadline = DateTime.UtcNow + timeout;
+        string? last = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            var ok = true;
+            if (w.State is "load" or "idle") ok &= !tab.IsLoading;
+            if (ok && (w.TextContains is not null || w.UrlContains is not null || w.State == "idle"))
+            {
+                try
+                {
+                    var s = await Agent(tab, $"waitState({tab.Generation}, {J(w.TextContains)}, {J(w.UrlContains)}, {(w.Gone ? "true" : "false")})");
+                    if (w.TextContains is not null) ok &= s.GetProperty("text").GetBoolean();
+                    if (w.UrlContains is not null) ok &= s.GetProperty("urlMatch").GetBoolean();
+                    if (w.State == "idle") ok &= s.GetProperty("idleMs").GetDouble() >= 500 && s.GetProperty("ready").GetString() == "complete";
+                }
+                catch (BridgeException ex) { ok = false; last = ex.Message; }
+            }
+            if (ok && w.Element is not null)
+            {
+                try
+                {
+                    var r = await Agent(tab, $"resolve({J(w.Element)}, {tab.Generation})");
+                    var visible = r.GetProperty("element").GetProperty("visible").GetBoolean();
+                    ok &= w.Gone ? !visible : visible;
+                }
+                catch (BridgeException ex) when (ex.Code is ErrorCodes.ElementNotFound or ErrorCodes.StaleElement)
+                {
+                    ok &= w.Gone;
+                    last = ex.Message;
+                }
+                catch (BridgeException ex) when (ex.Code == ErrorCodes.AmbiguousTarget) { ok &= !w.Gone; }
+            }
+            if (ok) return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { satisfied = true }), tab.Info);
+            await Task.Delay(100, ct);
+        }
+        return ActionExecutionResult.Fail(ErrorCodes.Timeout, $"Wait condition not met within {timeout.TotalSeconds:0.#}s. {last}");
+    }
+
+    public Task StopAllAsync() => OnUi(() =>
+    {
+        foreach (var t in Tabs)
+        {
+            try { t.Core?.Stop(); } catch (Exception) { }
+            t.CancelNavigationWait();
+        }
+        return Task.CompletedTask;
+    });
+}

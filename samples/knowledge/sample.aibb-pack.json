@@ -1,0 +1,204 @@
+{
+  "schemaVersion": 1,
+  "name": "AI Browser Bridge sample pack",
+  "exportedUtc": "2026-11-29T23:55:48.2882089+00:00",
+  "procedures": [
+    {
+      "procedure": {
+        "id": "fixture-crm.create-contact",
+        "title": "Create a contact in the fixture CRM",
+        "application": "Bridge test site",
+        "scope": "generic",
+        "tags": [
+          "crm",
+          "contact",
+          "sample"
+        ],
+        "createdUtc": "2026-11-29T23:55:48.1345035+00:00"
+      },
+      "versions": [
+        {
+          "procedureId": "fixture-crm.create-contact",
+          "version": 1,
+          "status": "approved",
+          "content": {
+            "purpose": "Create one contact record in the local test-site CRM form and verify it was saved.",
+            "inputs": [
+              {
+                "name": "firstName",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "lastName",
+                "type": "string",
+                "required": true
+              },
+              {
+                "name": "email",
+                "type": "string",
+                "required": false,
+                "description": "Optional work email"
+              }
+            ],
+            "preconditions": [
+              "Profile \u0027Local Test Site\u0027 is selected and confirmed",
+              "A task is started"
+            ],
+            "steps": [
+              {
+                "intent": "Open the contact form",
+                "verify": "Heading \u0027Contact form\u0027 is visible",
+                "risk": "safe",
+                "locators": [
+                  {
+                    "text": "Form"
+                  }
+                ]
+              },
+              {
+                "intent": "Search existing contacts for the same last name",
+                "verify": "Duplicate check done",
+                "risk": "safe",
+                "locators": [],
+                "notes": "Operator annotation: do not create duplicates; ask the operator if one exists."
+              },
+              {
+                "intent": "Fill First name with {firstName}",
+                "risk": "medium",
+                "locators": [
+                  {
+                    "label": "First name"
+                  }
+                ]
+              },
+              {
+                "intent": "Fill Last name with {lastName}",
+                "risk": "medium",
+                "locators": [
+                  {
+                    "label": "Last name"
+                  }
+                ]
+              },
+              {
+                "intent": "Click Save",
+                "verify": "Status shows \u0027Saved\u0027 and the contact appears on the Contacts page",
+                "risk": "medium",
+                "locators": [
+                  {
+                    "role": "button",
+                    "name": "Save"
+                  }
+                ]
+              }
+            ],
+            "exceptions": [
+              {
+                "condition": "A contact with the same name exists",
+                "action": "Stop and ask the operator"
+              }
+            ],
+            "success": "The new contact is listed on /contacts.html (verify the saved record, not only the click).",
+            "businessRules": [
+              "Use the customer\u0027s legal name"
+            ],
+            "sourceRecordingIds": [],
+            "knownLimitations": [
+              "Fixture only; real CRMs will need their own locators"
+            ],
+            "evidence": []
+          },
+          "markdown": "# Create a contact in the fixture CRM\r\n\r\n- **Id:** \u0060fixture-crm.create-contact\u0060  \r\n- **Version:** 1 (review)  \r\n- **Application:** Bridge test site  \r\n- **Scope:** generic  \r\n- **Tags:** crm, contact, sample  \r\n\r\n## Purpose\r\n\r\nCreate one contact record in the local test-site CRM form and verify it was saved.\r\n\r\n## Inputs\r\n\r\n| Name | Type | Required | Description |\r\n|---|---|---|---|\r\n| firstName | string | yes |  |\r\n| lastName | string | yes |  |\r\n| email | string | no | Optional work email |\r\n\r\n## Preconditions\r\n\r\n- Profile \u0027Local Test Site\u0027 is selected and confirmed\r\n- A task is started\r\n\r\n## Steps\r\n\r\n1. Open the contact form _(risk: safe)_\r\n   - Verify: Heading \u0027Contact form\u0027 is visible\r\n   - Locator: \u0060text=\u0022Form\u0022\u0060\r\n2. Search existing contacts for the same last name _(risk: safe)_\r\n   - Verify: Duplicate check done\r\n   - Note: Operator annotation: do not create duplicates; ask the operator if one exists.\r\n3. Fill First name with {firstName} _(risk: medium)_\r\n   - Locator: \u0060label=\u0022First name\u0022\u0060\r\n4. Fill Last name with {lastName} _(risk: medium)_\r\n   - Locator: \u0060label=\u0022Last name\u0022\u0060\r\n5. Click Save _(risk: medium)_\r\n   - Verify: Status shows \u0027Saved\u0027 and the contact appears on the Contacts page\r\n   - Locator: \u0060role=button name=\u0022Save\u0022\u0060\r\n\r\n## Business rules\r\n\r\n- Use the customer\u0027s legal name\r\n\r\n## Exceptions\r\n\r\n- **A contact with the same name exists:** Stop and ask the operator\r\n\r\n## Success criteria\r\n\r\nThe new contact is listed on /contacts.html (verify the saved record, not only the click).\r\n\r\n## Known limitations\r\n\r\n- Fixture only; real CRMs will need their own locators\r\n\r\n\u003E Knowledge describes how to do something. It is not permission: every operation still passes governance.\r\n",
+          "provenance": "sample",
+          "createdBy": "sample-author",
+          "createdUtc": "2026-11-29T23:55:48.1835482+00:00",
+          "reviewedBy": "sample-reviewer",
+          "reviewedUtc": "2026-11-29T23:55:48.2225525+00:00",
+          "contentHash": "342efb59c6ebbe483a4be152904dbba8263d1ebd804ebdd490d0294766bc9f8b",
+          "untrusted": false
+        }
+      ]
+    },
+    {
+      "procedure": {
+        "id": "generic.investigate-read-only",
+        "title": "Investigate a web console without changing anything",
+        "application": "Generic",
+        "scope": "generic",
+        "tags": [
+          "investigation",
+          "read-only",
+          "sample"
+        ],
+        "createdUtc": "2026-11-29T23:55:48.2627857+00:00"
+      },
+      "versions": [
+        {
+          "procedureId": "generic.investigate-read-only",
+          "version": 1,
+          "status": "approved",
+          "content": {
+            "purpose": "Collect visible configuration from an admin console for a findings report, without making changes.",
+            "inputs": [
+              {
+                "name": "question",
+                "type": "string",
+                "required": true,
+                "description": "What the operator wants to know"
+              }
+            ],
+            "preconditions": [
+              "Operator switched to Read Only or Supervised mode",
+              "Operator signed in manually (agents never handle credentials)"
+            ],
+            "steps": [
+              {
+                "intent": "Take a snapshot of the current page",
+                "risk": "safe",
+                "locators": []
+              },
+              {
+                "intent": "Navigate only via links to list/detail views",
+                "risk": "low",
+                "locators": [],
+                "notes": "Avoid buttons labelled Save, Apply, Restart, Delete, Regenerate."
+              },
+              {
+                "intent": "Record each finding with source URL and observation time",
+                "risk": "safe",
+                "locators": []
+              }
+            ],
+            "exceptions": [
+              {
+                "condition": "Access denied / missing role",
+                "action": "Report the missing permission; do not look for another route"
+              },
+              {
+                "condition": "A change seems necessary",
+                "action": "Describe old/new values and rollback uncertainty and ask the operator; do not act"
+              }
+            ],
+            "success": "Findings list with source URLs and timestamps; no change actions in the audit log.",
+            "businessRules": [],
+            "sourceRecordingIds": [],
+            "knownLimitations": [
+              "Some portals block embedded-browser sign-in; report it rather than working around it"
+            ],
+            "evidence": []
+          },
+          "markdown": "# Investigate a web console without changing anything\r\n\r\n- **Id:** \u0060generic.investigate-read-only\u0060  \r\n- **Version:** 1 (review)  \r\n- **Application:** Generic  \r\n- **Scope:** generic  \r\n- **Tags:** investigation, read-only, sample  \r\n\r\n## Purpose\r\n\r\nCollect visible configuration from an admin console for a findings report, without making changes.\r\n\r\n## Inputs\r\n\r\n| Name | Type | Required | Description |\r\n|---|---|---|---|\r\n| question | string | yes | What the operator wants to know |\r\n\r\n## Preconditions\r\n\r\n- Operator switched to Read Only or Supervised mode\r\n- Operator signed in manually (agents never handle credentials)\r\n\r\n## Steps\r\n\r\n1. Take a snapshot of the current page _(risk: safe)_\r\n2. Navigate only via links to list/detail views _(risk: low)_\r\n   - Note: Avoid buttons labelled Save, Apply, Restart, Delete, Regenerate.\r\n3. Record each finding with source URL and observation time _(risk: safe)_\r\n\r\n## Exceptions\r\n\r\n- **Access denied / missing role:** Report the missing permission; do not look for another route\r\n- **A change seems necessary:** Describe old/new values and rollback uncertainty and ask the operator; do not act\r\n\r\n## Success criteria\r\n\r\nFindings list with source URLs and timestamps; no change actions in the audit log.\r\n\r\n## Known limitations\r\n\r\n- Some portals block embedded-browser sign-in; report it rather than working around it\r\n\r\n\u003E Knowledge describes how to do something. It is not permission: every operation still passes governance.\r\n",
+          "provenance": "sample",
+          "createdBy": "sample-author",
+          "createdUtc": "2026-11-29T23:55:48.2630744+00:00",
+          "reviewedBy": "sample-reviewer",
+          "reviewedUtc": "2026-11-29T23:55:48.2706023+00:00",
+          "contentHash": "177df0a356bc1f4a7f3b99b83e37decd565300990f6392878c6d18ff4d16d468",
+          "untrusted": false
+        }
+      ]
+    }
+  ],
+  "checksum": "51c0370adb15a0d6813814a794e0dc79e81d83e3d7dcc522805275f8328d437d"
+}

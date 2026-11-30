@@ -1,0 +1,136 @@
+using Bridge.Core.Contracts;
+using Bridge.Core.Models;
+using Bridge.Core.Util;
+
+namespace Bridge.Governance;
+
+public sealed record LeaseGrantRequest
+{
+    public required AgentIdentity Agent { get; init; }
+    public bool Global { get; init; }
+    public IReadOnlyList<string> ProfileIds { get; init; } = [];
+    public IReadOnlyList<string> TabIds { get; init; } = [];
+    public IReadOnlyList<string> OriginPatterns { get; init; } = [];
+    public LeaseDuration DurationKind { get; init; } = LeaseDuration.Minutes;
+    public TimeSpan? Duration { get; init; } = TimeSpan.FromMinutes(15);
+    public string? TaskId { get; init; }
+    public bool Acknowledged { get; init; }
+    public string? TypedConfirmation { get; init; }
+}
+
+/// <summary>
+/// Unrestricted override leases. Held in memory only, so they never survive a restart.
+/// Expiry uses the monotonic clock. Agents cannot create or renew leases (no API route exists).
+/// </summary>
+public sealed class LeaseService(IClock clock, IAuditWriter audit, IEventBus bus, IActionStore store, IProfileStore profiles)
+{
+    public const string TypedConfirmationPhrase = "UNRESTRICTED";
+    private readonly object _gate = new();
+    private readonly List<OverrideLease> _leases = [];
+
+    public event EventHandler? Changed;
+
+    public HardRestrictions Restrictions { get; set; } = new();
+
+    public static bool RequiresTypedConfirmation(LeaseGrantRequest r, IEnumerable<BrowserProfile> scopedProfiles) =>
+        r.Global || scopedProfiles.Any(p => p.Environment is EnvironmentKind.Prod or EnvironmentKind.Unknown);
+
+    public OverrideLease Grant(LeaseGrantRequest r, string operatorIdentity)
+    {
+        if (!r.Acknowledged) throw new InvalidOperationException("The unrestricted warning must be acknowledged.");
+        var scoped = r.Global ? profiles.List() : r.ProfileIds.Select(profiles.Get).OfType<BrowserProfile>().ToList();
+        if (!r.Global && scoped.Count == 0) throw new InvalidOperationException("Select at least one profile for the lease.");
+        if (RequiresTypedConfirmation(r, scoped) && !string.Equals(r.TypedConfirmation?.Trim(), TypedConfirmationPhrase, StringComparison.Ordinal))
+            throw new InvalidOperationException($"Type {TypedConfirmationPhrase} to confirm a production, unknown-environment or global lease.");
+        if (!Restrictions.AllowUnrestrictedInProd && scoped.Any(p => p.Environment == EnvironmentKind.Prod))
+            throw new InvalidOperationException("Organisational policy forbids unrestricted leases on production profiles.");
+        if (r.DurationKind == LeaseDuration.Task && r.TaskId is null)
+            throw new InvalidOperationException("A task-scoped lease requires an active task.");
+
+        var now = clock.UtcNow;
+        TimeSpan? expiresMono = r.DurationKind == LeaseDuration.Minutes ? clock.MonotonicNow + (r.Duration ?? TimeSpan.FromMinutes(15)) : null;
+        var lease = new OverrideLease
+        {
+            Id = Ids.New("lease"), AgentId = r.Agent.Id, AgentName = r.Agent.Name, Global = r.Global,
+            ProfileIds = r.Global ? scoped.Select(p => p.Id).ToList() : r.ProfileIds.ToList(), TabIds = r.TabIds.ToList(),
+            OriginPatterns = r.OriginPatterns.ToList(), DurationKind = r.DurationKind, Duration = r.Duration, TaskId = r.TaskId,
+            GrantedUtc = now, ExpiresAtMonotonic = expiresMono,
+            ExpiresUtcDisplay = expiresMono is null ? null : now + (r.Duration ?? TimeSpan.FromMinutes(15)), GrantedBy = operatorIdentity,
+        };
+        lock (_gate) _leases.Add(lease);
+        store.SaveLease(lease);
+        _ = audit.WriteAsync("lease", "lease.granted", agentId: lease.AgentId, agentName: lease.AgentName, operatorIdentity: operatorIdentity,
+            details: $"global={lease.Global}; profiles={string.Join(",", lease.ProfileIds)}; tabs={(lease.TabIds.Count == 0 ? "all" : string.Join(",", lease.TabIds))}; origins={(lease.OriginPatterns.Count == 0 ? "profile allowed origins" : string.Join(",", lease.OriginPatterns))}; duration={lease.DurationKind} {lease.Duration}; expires={lease.ExpiresUtcDisplay:u}");
+        bus.Publish(EventTypes.LeaseGranted, new { lease.Id, lease.AgentId, lease.ExpiresUtcDisplay, lease.DurationKind }, lease.AgentId);
+        Changed?.Invoke(this, EventArgs.Empty);
+        return lease;
+    }
+
+    public IReadOnlyList<OverrideLease> Active
+    {
+        get
+        {
+            ExpireDue();
+            lock (_gate) return _leases.Where(l => l.RevokedUtc is null).ToList();
+        }
+    }
+
+    public TimeSpan? Remaining(OverrideLease lease) =>
+        lease.ExpiresAtMonotonic is { } e ? (e - clock.MonotonicNow is var left && left > TimeSpan.Zero ? left : TimeSpan.Zero) : null;
+
+    public bool IsValid(OverrideLease lease) =>
+        lease.RevokedUtc is null && (lease.ExpiresAtMonotonic is null || clock.MonotonicNow < lease.ExpiresAtMonotonic);
+
+    /// <summary>Finds a valid lease covering this agent, profile, tab and origin.</summary>
+    public OverrideLease? FindCovering(string agentId, string? profileId, string? tabId, string? origin, IReadOnlyList<string> profileAllowedOrigins, string? taskId)
+    {
+        ExpireDue();
+        lock (_gate)
+        {
+            foreach (var l in _leases)
+            {
+                if (!IsValid(l) || l.AgentId != agentId) continue;
+                if (profileId is null || !l.ProfileIds.Contains(profileId)) continue;
+                if (l.TabIds.Count > 0 && (tabId is null || !l.TabIds.Contains(tabId))) continue;
+                if (l.DurationKind == LeaseDuration.Task && l.TaskId != taskId) continue;
+                var origins = l.OriginPatterns.Count > 0 ? l.OriginPatterns : profileAllowedOrigins;
+                if (origins.Count > 0 && (origin is null || !OriginUtil.InList(origin, origins))) continue;
+                return l;
+            }
+        }
+        return null;
+    }
+
+    public void ExpireDue()
+    {
+        List<OverrideLease> expired;
+        lock (_gate)
+        {
+            expired = _leases.Where(l => l.RevokedUtc is null && l.ExpiresAtMonotonic is { } e && clock.MonotonicNow >= e).ToList();
+            foreach (var l in expired) { l.RevokedUtc = clock.UtcNow; l.RevocationReason = "expired"; }
+        }
+        foreach (var l in expired) OnRevoked(l, "system");
+    }
+
+    public int Revoke(Func<OverrideLease, bool> predicate, string reason, string by)
+    {
+        List<OverrideLease> revoked;
+        lock (_gate)
+        {
+            revoked = _leases.Where(l => l.RevokedUtc is null && predicate(l)).ToList();
+            foreach (var l in revoked) { l.RevokedUtc = clock.UtcNow; l.RevocationReason = reason; }
+        }
+        foreach (var l in revoked) OnRevoked(l, by);
+        return revoked.Count;
+    }
+
+    public int RevokeAll(string reason, string by) => Revoke(_ => true, reason, by);
+
+    private void OnRevoked(OverrideLease l, string by)
+    {
+        store.SaveLease(l);
+        _ = audit.WriteAsync("lease", "lease.revoked", agentId: l.AgentId, agentName: l.AgentName, operatorIdentity: by, details: $"lease={l.Id}; reason={l.RevocationReason}");
+        bus.Publish(EventTypes.LeaseRevoked, new { l.Id, l.AgentId, reason = l.RevocationReason }, l.AgentId);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+}

@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>New contact - Fixture CRM</title><style>body{font-family:Segoe UI,system-ui,sans-serif;margin:2rem;max-width:900px;color:#1b1b1f}nav a{margin-right:.8rem}label{display:block;margin:.6rem 0 .2rem}input,select,textarea{padding:.35rem;min-width:260px}button{margin:.6rem .4rem 0 0;padding:.4rem .9rem}.card{border:1px solid #ccc;border-radius:6px;padding:1rem;margin:1rem 0}#status{margin-top:1rem;font-weight:600}</style></head><body><nav><a href="/">Home</a><a href="/form.html">Form</a><a href="/contacts.html">Contacts</a><a href="/spa.html">SPA</a><a href="/iframe.html">Frames</a><a href="/shadow.html">Shadow DOM</a><a href="/login.html">Login</a></nav>
+<h1>New contact</h1>
+<form id="contact-form" class="card" onsubmit="return false">
+<label for="first">First name</label><input id="first" name="firstName" data-testid="first-name">
+<label for="last">Last name</label><input id="last" name="lastName" data-testid="last-name" required>
+<label for="email">Email</label><input id="email" name="email" type="email">
+<label for="account">Account</label><select id="account" name="account"><option value="">Choose...</option><option>Analytical Engines</option><option>Bletchley</option><option>Contoso</option></select>
+<label for="pw">Password (should never be recorded)</label><input id="pw" type="password" name="password" autocomplete="current-password">
+<label for="otp">Verification code</label><input id="otp" name="otp" autocomplete="one-time-code" inputmode="numeric">
+<label for="tok">API token</label><input id="tok" name="apiToken">
+<div data-bridge-sensitive><label for="ssn">Tax file number (sensitive area)</label><input id="ssn" name="tfn"></div>
+<label for="notes">Notes</label><textarea id="notes" name="notes"></textarea>
+<div><button type="submit" id="save" data-testid="save-contact">Save</button><button type="button" id="cancel">Cancel</button></div>
+</form>
+<div id="status" role="status" aria-live="polite"></div>
+<script>
+document.getElementById('save').addEventListener('click', async () => {
+  const body = { firstName: first.value, lastName: last.value, email: email.value, account: account.value };
+  const res = await fetch('/api/contacts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json();
+  document.getElementById('status').textContent = res.ok ? ('Contact created with ID ' + data.id) : ('Error: ' + (data.message || data.error));
+});
+</script>
+</body></html>

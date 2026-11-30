@@ -1,0 +1,24 @@
+<Window x:Class="Bridge.Desktop.Views.ProfileEditWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Profile" Width="520" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="{DynamicResource WindowBg}">
+  <StackPanel Margin="12">
+    <Label Content="Display name" />
+    <TextBox Text="{Binding DisplayName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Display name" />
+    <Label Content="Customer / tenant" />
+    <TextBox Text="{Binding Customer, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Customer" />
+    <Label Content="Environment (you are responsible for this classification)" />
+    <ComboBox ItemsSource="{Binding Environments}" SelectedItem="{Binding Environment}" AutomationProperties.Name="Environment" />
+    <Label Content="Allowed origins for agent actions (one per line, e.g. https://app.contoso.com or https://*.contoso.com)" />
+    <TextBox Text="{Binding AllowedOrigins, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="90" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Allowed origins" />
+    <TextBlock Style="{StaticResource Subtle}" Text="Leave empty and agents may only observe in this profile." />
+    <Label Content="Home page" />
+    <TextBox Text="{Binding HomeUrl, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Home page" />
+    <TextBlock Text="{Binding Error}" Foreground="{DynamicResource DangerBg}" />
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+      <Button Content="Save" IsDefault="True" Style="{StaticResource Primary}" Click="Save_Click" />
+      <Button Content="Cancel" IsCancel="True" />
+    </StackPanel>
+  </StackPanel>
+</Window>

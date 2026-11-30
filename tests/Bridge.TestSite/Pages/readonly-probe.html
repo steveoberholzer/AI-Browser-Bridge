@@ -1,0 +1,6 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Read-only probe</title></head><body>
+<h1>Read-only probe</h1>
+<p>This page sends a POST to /api/autosave as soon as it loads. In Read Only mode the bridge should block it.</p>
+<p id="out">pending</p>
+<script>fetch('/api/autosave',{method:'POST',body:'probe'}).then(r=>{out.textContent='POST status '+r.status;}).catch(e=>{out.textContent='POST failed: '+e;});</script>
+</body></html>

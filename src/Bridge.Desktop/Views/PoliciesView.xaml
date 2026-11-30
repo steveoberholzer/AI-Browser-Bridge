@@ -1,0 +1,60 @@
+<UserControl x:Class="Bridge.Desktop.Views.PoliciesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="6">
+      <TextBlock Text="{Binding HardRestrictionsText}" Style="{StaticResource Subtle}" />
+      <TextBlock Text="Rules (deny beats allow; allow never covers unknown or prohibited risk)" Style="{StaticResource H2}" />
+      <ListBox ItemsSource="{Binding Rules}" SelectedItem="{Binding SelectedRule}" MaxHeight="160">
+        <ListBox.ItemTemplate>
+          <DataTemplate><TextBlock><Run Text="{Binding Effect, Mode=OneWay}" FontWeight="Bold" /> <Run Text="{Binding Name, Mode=OneWay}" /> <Run Text="{Binding Scope, Mode=OneWay}" Foreground="{DynamicResource SubtleFg}" /></TextBlock></DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <Grid Margin="0,6,0,0">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="110" /><ColumnDefinition /></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TextBlock Text="Name" VerticalAlignment="Center" /><TextBox Grid.Column="1" Text="{Binding RuleName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Rule name" />
+        <TextBlock Grid.Row="1" Text="Effect" VerticalAlignment="Center" /><ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding Effects}" SelectedItem="{Binding RuleEffect}" AutomationProperties.Name="Rule effect" />
+        <TextBlock Grid.Row="2" Text="Action types" VerticalAlignment="Center" /><TextBox Grid.Row="2" Grid.Column="1" Text="{Binding RuleActionTypes, UpdateSourceTrigger=PropertyChanged}" ToolTip="Comma separated, e.g. Click,Fill. Empty = any." AutomationProperties.Name="Action types" />
+        <TextBlock Grid.Row="3" Text="Origin pattern" VerticalAlignment="Center" /><TextBox Grid.Row="3" Grid.Column="1" Text="{Binding RuleOrigin, UpdateSourceTrigger=PropertyChanged}" ToolTip="e.g. https://*.contoso.com" AutomationProperties.Name="Origin pattern" />
+        <TextBlock Grid.Row="4" Text="Control name /re/" VerticalAlignment="Center" /><TextBox Grid.Row="4" Grid.Column="1" Text="{Binding RuleTargetName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Control name pattern" />
+        <TextBlock Grid.Row="5" Text="URL /re/" VerticalAlignment="Center" /><TextBox Grid.Row="5" Grid.Column="1" Text="{Binding RuleUrl, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="URL pattern" />
+        <TextBlock Grid.Row="6" Text="Environments" VerticalAlignment="Center" /><TextBox Grid.Row="6" Grid.Column="1" Text="{Binding RuleEnvironments, UpdateSourceTrigger=PropertyChanged}" ToolTip="Comma separated: Dev,Uat,Prod,Unknown. Empty = any." AutomationProperties.Name="Environments" />
+        <TextBlock Grid.Row="7" Text="Max risk (allow)" VerticalAlignment="Center" /><ComboBox Grid.Row="7" Grid.Column="1" ItemsSource="{Binding Risks}" SelectedItem="{Binding RuleMaxRisk}" AutomationProperties.Name="Maximum risk" />
+        <CheckBox Grid.Row="8" Content="Classify as" IsChecked="{Binding AssignRiskEnabled}" VerticalAlignment="Center" /><ComboBox Grid.Row="8" Grid.Column="1" ItemsSource="{Binding Risks}" SelectedItem="{Binding RuleAssignRisk}" IsEnabled="{Binding AssignRiskEnabled}" AutomationProperties.Name="Assigned risk" />
+        <TextBlock Grid.Row="9" Text="Notes" VerticalAlignment="Center" /><TextBox Grid.Row="9" Grid.Column="1" Text="{Binding RuleNotes, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Notes" />
+      </Grid>
+      <Border Style="{StaticResource Card}"><TextBlock Text="{Binding Preview}" /></Border>
+      <CheckBox Content="I have reviewed this rule and its effect" IsChecked="{Binding Reviewed}" />
+      <WrapPanel>
+        <Button Content="New" Command="{Binding NewCommand}" />
+        <Button Content="Save rule" Style="{StaticResource Primary}" Command="{Binding SaveCommand}" />
+        <Button Content="Delete rule" Command="{Binding DeleteCommand}" />
+      </WrapPanel>
+      <TextBlock Text="{Binding Error}" Foreground="{DynamicResource DangerBg}" />
+
+      <TextBlock Text="Policy simulator" Style="{StaticResource H2}" />
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="110" /><ColumnDefinition /></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+          <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TextBlock Text="Action" VerticalAlignment="Center" /><ComboBox Grid.Column="1" ItemsSource="{Binding ActionTypes}" SelectedItem="{Binding SimType}" />
+        <TextBlock Grid.Row="1" Text="Page URL" VerticalAlignment="Center" /><TextBox Grid.Row="1" Grid.Column="1" Text="{Binding SimOrigin, UpdateSourceTrigger=PropertyChanged}" />
+        <TextBlock Grid.Row="2" Text="Navigate to" VerticalAlignment="Center" /><TextBox Grid.Row="2" Grid.Column="1" Text="{Binding SimUrl, UpdateSourceTrigger=PropertyChanged}" />
+        <TextBlock Grid.Row="3" Text="Control name" VerticalAlignment="Center" /><TextBox Grid.Row="3" Grid.Column="1" Text="{Binding SimTargetName, UpdateSourceTrigger=PropertyChanged}" />
+        <TextBlock Grid.Row="4" Text="Role / tag" VerticalAlignment="Center" />
+        <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal"><TextBox Width="100" Text="{Binding SimRole}" /><TextBox Width="100" Margin="4,2" Text="{Binding SimTag}" /></StackPanel>
+        <TextBlock Grid.Row="5" Text="Mode" VerticalAlignment="Center" /><ComboBox Grid.Row="5" Grid.Column="1" ItemsSource="{Binding Modes}" SelectedItem="{Binding SimMode}" />
+        <TextBlock Grid.Row="6" Text="Environment" VerticalAlignment="Center" /><ComboBox Grid.Row="6" Grid.Column="1" ItemsSource="{Binding Environments}" SelectedItem="{Binding SimEnvironment}" />
+        <CheckBox Grid.Row="7" Grid.Column="1" Content="Sensitive field" IsChecked="{Binding SimSensitive}" />
+        <Button Grid.Row="8" Grid.Column="1" HorizontalAlignment="Left" Content="Simulate" Style="{StaticResource Primary}" Command="{Binding SimulateCommand}" />
+      </Grid>
+      <TextBox Text="{Binding SimResult, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" MinHeight="80" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

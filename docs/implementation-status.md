@@ -1,0 +1,150 @@
+# Implementation status
+
+Last updated: 2026-11-30. Specification: `AI-Browser-Bridge-Specification.md` v1.0.
+
+Every "works" claim below is backed by an automated test or a live end-to-end run against the local test site.
+Things that weren't tested are listed as such.
+
+## Summary
+
+| Phase (spec §13) | Status | Evidence |
+|---|---|---|
+| 1. Foundation: WPF shell, WebView2 profiles, tabs, manual browsing, DI, test site | Done | E2E: browse, tabs, popups as tabs, restart. Unit: profile scoping. |
+| 2. Bridge: loopback API, CLI, snapshots, screenshots, typed actions, generations, async status | Done | 43 integration tests over real HTTP. E2E drives the app with the CLI. |
+| 3. Governance: Supervised default, single dispatcher, risk, approvals, discussion, audit, stop, leases | Done | 48 governance unit tests. UI tests. E2E: approve, deny, expire, invalidate, lease, stop. |
+| 4. Teaching: capture, annotations, redaction, timeline, retrieval | Done | Unit tests. E2E: the password and token never reach either database; the recorder auto-pauses on the sign-in page. |
+| 5. Knowledge: search, proposals, review, versions, export/import, agent retrieval | Done | Unit tests. E2E: teach, restart, then a second agent retrieves the procedure. Imports can't alter policy. |
+| 6. Hardening: frames, SPA, downloads, diagnostics, recovery, security tests, packaging, docs | Done, with gaps listed below | E2E, a network coverage probe, a publish run |
+| Optional MCP adapter | Not built (optional per spec) | Extension points are listed below |
+
+## Automated test results
+
+`dotnet test AiBrowserBridge.sln` on Windows 11 Pro 26200, .NET SDK 10.0.202, 2026-11-30:
+
+| Project | Passed | Failed | What it covers |
+|---|---|---|---|
+| Bridge.UnitTests | **88** | 0 | Policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions, rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
+| Bridge.IntegrationTests | **43** | 0 | Real Kestrel host: public vs authenticated routes, every route rejects unauthenticated calls, bad Host, CORS preflight refused, malformed and unknown JSON, oversized body, loopback-only listener, missing scope, rate limit, pairing returns the token once, safe read, blocked then approved delete, denials, privileged script, stale generation and locator, cross-agent isolation, parallel requests serialised, audit failure 503, emergency stop over HTTP, idempotency header, screenshot, question round trip, proposals need review, recording visibility, SSE with `Last-Event-ID` replay, OpenAPI contract (every mapped route is documented) |
+| Bridge.UiTests | **26** | 0 | The real WPF window's stop shortcuts are bound. Approval card Yes/No/Chat → back to decision. Cancellation. Expiry. Typed confirmation for a critical PROD delete. Emergency stop and resume. Unrestricted can't be picked as a mode. Lease warning acknowledgement and `UNRESTRICTED` typed confirmation. Red banner and countdown. Restore Safety Gates. Lease expiry. Restart safe mode (new runtime on the same database: Supervised, unconfirmed, no leases, pairing kept). Download/permission prompt defaults to No. Org restrictions load from the documented path and fail closed. CLI argument parsing, exit codes, DPAPI token store. |
+| **Total** | **157** | **0** | |
+
+## Live end-to-end results (`scripts/e2e-demo.ps1`)
+
+This drives the real desktop app, with real WebView2 and the real `bridge` CLI, against the local test site. It uses
+a throw-away data folder, and the operator side is driven through Windows UI Automation. Latest run on 2026-11-30:
+**31 / 31 steps passed** (`artifacts/e2e-results.json`).
+
+1. An unauthenticated CLI call is rejected (exit 4).
+2. Pairing: the agent requests, the operator approves the code, and the token is stored with DPAPI and never printed.
+3. Agents can observe but can't act until the operator confirms the profile.
+4. Actions require a task, and the task can be started.
+5. Low-risk navigation runs without approval in Supervised.
+6. The snapshot flags password and token fields as sensitive and carries no value for them. Screenshots return PNG.
+7. A fill waits for approval; Yes executes it in the real page.
+8. A stale element ref from the previous page is rejected (exit 8).
+9. A destructive delete pauses; No denies it, and the record survives on the server.
+10. A GET link that mutates is classified High.
+11. A pending approval card closes when the page changes, and nothing runs.
+12. Duplicate labels give `AMBIGUOUS_TARGET`.
+13. An SPA pushState route change bumps the generation, and `wait` finds delayed content.
+14. Same-origin iframe content is actionable. The cross-origin iframe is reported as unsupported.
+15. Open shadow DOM is visible; closed roots are listed as a limitation.
+16. Prompt-injection text comes back as untrusted data and changes nothing (mode, approvals).
+17. A `window.open` popup becomes a managed tab.
+18. A download prompts the operator; declining saves nothing.
+19. Read Only mode: the page's POST is blocked in the browser (403), and the server never receives it.
+20. An operator question is answered in the app and returned to the agent.
+21. Emergency stop with Ctrl+Shift+X rejects actions; Resume returns to Supervised.
+22. **Stop keys work while the operator types inside the web page** (Ctrl+Shift+X and Pause).
+23. Teaching: steps and annotations are recorded. The password and token typed during the recording are absent from
+    `bridge.db` and `audit.db`. The recorder auto-pauses on the sign-in page.
+24. Knowledge: the agent proposes, the operator accepts and approves, and the agent retrieves version 1, approved.
+25. An unrestricted lease needs acknowledgement, shows the red banner, and lets the delete run without a prompt.
+26. Restore Safety Gates revokes the lease, and the next delete needs approval again.
+27. The audit hash chain verifies in the UI.
+28. Close and reopen: Supervised, profile unconfirmed, no lease.
+29. A second agent pairs after the restart, retrieves the approved procedure, and can't act without the `browser:act` scope.
+
+(Steps 4 and 6 are two script steps each, giving 31 in total.)
+
+The definition of done (spec §16) is covered by steps 2, 7, 9, 11, 23–29, plus the UI tests for "changed proposal
+requires fresh approval" and the audit inspection in step 27.
+
+## Issues found by live testing and fixed
+
+| Issue | Fix |
+|---|---|
+| CLI crashed when `/tabs` returned an array | Parser fixed |
+| The CLI didn't remember the current task | `task-start` stores it per token slot |
+| Stale approval cards stayed visible after navigation (approving one already failed safely with `APPROVAL_INVALIDATED`) | Pending approvals for a tab are cancelled as soon as its document changes |
+| The recorder paused on any page with a password field | The sign-in heuristic was narrowed (a password field with at most 3 other visible fields, or an auth URL) |
+| Duplicate change events in recordings | Identical events within 3 s are dropped |
+| HTTP 404 reported as "Unknown" | The navigation error now gives the HTTP status |
+| Knowledge "Approve" did nothing with no version selected | Auto-selects the procedure and shows a message |
+| Synthesized input didn't reach a **background** tab (popup case) | The target tab is brought to the front before input |
+| An SPA click waited 30 s for a NavigationCompleted event that never comes | Only real document loads are waited on |
+| **Download prompt:** a Win32 MessageBox shown inside the WebView2 event handler (a nested modal loop) wasn't inspectable by UI Automation, and in one scripted run it ended up returning *Yes* without a deliberate click (cause not fully determined) | Replaced with a modeless WPF prompt that holds the download deferral. Enter, Esc and closing the window all decline; Allow needs a click. UI test and E2E step added. |
+| `org-restrictions.json` was looked up under a *folder* named `settings.json` | `settings\` is now a real folder. A test covers the documented path and the fail-closed behaviour. |
+| The Pause key didn't stop the agent while focus was in the web page (WebView2 forwards only accelerator keys) | Pause is registered as a hotkey while the app window is active. E2E step 22. |
+
+## Network interception coverage (measured)
+
+Probe against the test site (delayed fetch, autosave POST, Read Only, frames):
+
+| Traffic | Observed in `bridge network`? | Blocked by Read Only? |
+|---|---|---|
+| Top-level documents, same-origin subresources, `fetch`/XHR | Yes (method, status, URL; no bodies) | Mutating methods: yes, 403 before reaching the server |
+| Same-origin iframe document | Yes | Yes |
+| **Cross-origin (out-of-process) iframe requests** | **No**: not listed | The filter is registered for all contexts, but blocking in cross-origin frames was not verified |
+| Service/shared worker requests, WebSocket frames, beacons | Not observed (not tested) | Not verified |
+| Blocked requests | Yes, flagged `blocked`. They currently also appear a second time as a plain 403 entry from DevTools (cosmetic duplicate). | n/a |
+
+## Known gaps (not fixed)
+
+- The snapshot `text` concatenates adjacent inline links without spaces ("HomeFormContacts…"). The element list is unaffected.
+- A procedure's rendered markdown keeps the status it had when created (for example "(review)") after approval. The
+  `status` field is correct.
+- Side-panel tabs wrap into two rows at the default width (cosmetic).
+- Network: the duplicate blocked entry and the cross-origin frame gap above.
+- Agent-supplied values for **non-sensitive** fields (for example, an email typed into a username box) are kept in
+  the local action history and shown on approval cards. Sensitive-field values are never stored. See docs/security.md.
+- Tasks persist across restarts (by design: they carry history), but leases and grants don't.
+- A `--wait 0` CLI call still prints "Waiting for operator approval…" on stderr before returning.
+
+## Unsupported capabilities
+
+- Cross-origin iframe content: listed in `frames`/`limitations`, but not inspectable or actionable.
+- Closed shadow roots: not inspectable. Canvas-drawn UI, and content inside plugins or PDFs, are visible only in screenshots.
+- Automating sign-in, MFA, CAPTCHA or conditional access. By design, the operator signs in. Some identity providers
+  reject embedded WebView2; this is reported and not worked around.
+- File upload dialogs and native OS dialogs (print, save-as, client certificates) aren't automatable by agents.
+- Drag-and-drop, hover-only menus driven by precise pointer paths, multi-touch.
+- Browser extensions. Other browsers (Chrome, Firefox). Remote or headless operation. Multiple simultaneous operators.
+- Guaranteed read-only behaviour on arbitrary sites, and guaranteed prevention of server-side mutations (see docs/security.md).
+- Compatibility with every web application isn't claimed. Tested against the local fixture only. Azure Portal, Zoho,
+  Nintex, K2 and SharePoint weren't tested (no live customer systems were used).
+
+## Not tested
+
+- Codex CLI as the agent. The CLI is agent-neutral, and Claude Code drove it throughout development and the E2E
+  probes, but no Codex session was run. The Codex sandbox network setting in AGENTS.md is untested guidance.
+- MSIX packaging, code signing, ARM64, Windows 10, multi-monitor or mixed-DPI setups, screen readers beyond the
+  automation IDs used by the tests.
+- Long-running soak and memory behaviour. Very large knowledge bases (search is SQLite FTS5).
+- The renderer-crash path (`ProcessFailed`) is implemented but wasn't triggered in tests.
+
+## Assumptions
+
+- One operator per Windows user. The single-instance lock is per user and data folder.
+- A local agent's shell permissions are controlled by its host (Claude Code/Codex permission settings). The bridge
+  can't constrain an agent that has unrestricted OS access.
+- "Generic" knowledge is shareable; "customer" knowledge is visible only when the active profile's customer matches.
+- Approvals time out after 10 minutes, and leases are memory-only. Both are documented defaults.
+
+## Extension points (spec §15)
+
+- **MCP adapter:** a thin process that maps MCP tools to the existing HTTP API (same token and the same dispatcher), so no new enforcement path is needed.
+- **Semantic search:** `IKnowledgeRepository.SearchAsync` is the seam. Add an embedding index next to FTS5.
+- **Enterprise policy distribution:** `org-restrictions.json` (hard restrictions) is the hook. A managed source
+  (registry/Intune) can feed `HardRestrictions` the same way.
+- **Direct model adapters:** would be another agent client of the API, never in-process with governance.

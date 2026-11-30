@@ -1,0 +1,28 @@
+<UserControl x:Class="Bridge.Desktop.Views.AuditView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <DockPanel Margin="6">
+    <StackPanel DockPanel.Dock="Top">
+      <WrapPanel>
+        <Button Content="Refresh" Command="{Binding RefreshCommand}" />
+        <Button Content="Verify hash chain" Command="{Binding VerifyCommand}" />
+        <Button Content="Export (JSONL + change report)…" Click="Export_Click" />
+      </WrapPanel>
+      <TextBlock Text="{Binding Message}" Foreground="{DynamicResource Accent}" />
+    </StackPanel>
+    <ListView ItemsSource="{Binding Events}">
+      <ListView.View>
+        <GridView>
+          <GridViewColumn Header="#" Width="45" DisplayMemberBinding="{Binding Sequence}" />
+          <GridViewColumn Header="Time" Width="70" DisplayMemberBinding="{Binding TimestampUtc, StringFormat=T}" />
+          <GridViewColumn Header="Event" Width="140" DisplayMemberBinding="{Binding EventType}" />
+          <GridViewColumn Header="Agent" Width="70" DisplayMemberBinding="{Binding AgentName}" />
+          <GridViewColumn Header="Target" Width="110" DisplayMemberBinding="{Binding Target}" />
+          <GridViewColumn Header="Policy" Width="90" DisplayMemberBinding="{Binding PolicyResult}" />
+          <GridViewColumn Header="Result" Width="90" DisplayMemberBinding="{Binding Result}" />
+          <GridViewColumn Header="Details" Width="200" DisplayMemberBinding="{Binding Details}" />
+        </GridView>
+      </ListView.View>
+    </ListView>
+  </DockPanel>
+</UserControl>

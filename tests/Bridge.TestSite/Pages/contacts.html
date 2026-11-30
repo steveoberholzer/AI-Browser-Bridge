@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contacts - Fixture CRM</title><style>body{font-family:Segoe UI,system-ui,sans-serif;margin:2rem;max-width:900px;color:#1b1b1f}nav a{margin-right:.8rem}label{display:block;margin:.6rem 0 .2rem}input,select,textarea{padding:.35rem;min-width:260px}button{margin:.6rem .4rem 0 0;padding:.4rem .9rem}.card{border:1px solid #ccc;border-radius:6px;padding:1rem;margin:1rem 0}#status{margin-top:1rem;font-weight:600}</style></head><body><nav><a href="/">Home</a><a href="/form.html">Form</a><a href="/contacts.html">Contacts</a><a href="/spa.html">SPA</a><a href="/iframe.html">Frames</a><a href="/shadow.html">Shadow DOM</a><a href="/login.html">Login</a></nav>
+<h1>Contacts</h1><table id="tbl" border="1" cellpadding="6"><thead><tr><th>ID</th><th>Name</th><th>Account</th><th>Actions</th></tr></thead><tbody></tbody></table>
+<p id="status" role="status"></p>
+<script>
+async function load(){
+  const list = await (await fetch('/api/contacts')).json();
+  const tb = document.querySelector('#tbl tbody'); tb.innerHTML='';
+  for (const c of list){
+    const tr=document.createElement('tr');
+    tr.innerHTML='<td>'+c.id+'</td><td>'+c.firstName+' '+c.lastName+'</td><td>'+c.account+'</td><td><button class="del" data-id="'+c.id+'" aria-label="Delete contact '+c.lastName+'">Delete</button> <a href="/contacts/delete?id='+c.id+'">Remove (GET)</a></td>';
+    tb.appendChild(tr);
+  }
+  document.querySelectorAll('button.del').forEach(b=>b.onclick=async()=>{await fetch('/api/contacts/'+b.dataset.id,{method:'DELETE'});document.getElementById('status').textContent='Deleted '+b.dataset.id;load();});
+}
+load();
+</script>
+</body></html>

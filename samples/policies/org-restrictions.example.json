@@ -1,0 +1,10 @@
+{
+  "_comment": "Copy to %LOCALAPPDATA%\\AiBrowserBridge\\settings\\org-restrictions.json (ideally deployed read-only by IT). Restrictions here cannot be lifted from the app, by an operator rule, by an unrestricted lease or by imported knowledge. If the file is present but invalid the app fails closed (no scripts/CDP, no privileged actions in PROD/Unknown, no unrestricted leases in PROD).",
+  "prohibitedOriginPatterns": [
+    "https://*.bank.example",
+    "https://payroll.example.com"
+  ],
+  "prohibitedActionTypes": [],
+  "noPrivilegedActionsIn": ["Prod", "Unknown"],
+  "allowUnrestrictedInProd": false
+}

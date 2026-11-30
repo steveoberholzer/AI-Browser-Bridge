@@ -1,0 +1,165 @@
+﻿using System.ComponentModel;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using Bridge.Browser;
+using Bridge.Core.Models;
+using Bridge.Desktop.ViewModels;
+using Bridge.Desktop.Views;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Bridge.Desktop;
+
+public partial class MainWindow : Window
+{
+    private MainViewModel? _vm;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        FocusAddressCommand = new RelayCommand(() => { AddressBox.Focus(); AddressBox.SelectAll(); });
+        // WebView2 forwards only accelerator keys (e.g. Ctrl+Shift+X) to WPF while the page has focus. Pause is not one,
+        // so it is registered as a hotkey - only while this window is active, so other applications keep their Pause key.
+        Activated += (_, _) => SetPauseHotKey(true);
+        Deactivated += (_, _) => SetPauseHotKey(false);
+        SourceInitialized += (_, _) => System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle)?.AddHook(HotKeyHook);
+    }
+
+    private const int WmHotKey = 0x0312, PauseHotKeyId = 0xB51D, VkPause = 0x13;
+    private bool _pauseRegistered;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    private void SetPauseHotKey(bool on)
+    {
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero || on == _pauseRegistered) return;
+        _pauseRegistered = on ? RegisterHotKey(hwnd, PauseHotKeyId, 0, VkPause) : !UnregisterHotKey(hwnd, PauseHotKeyId) && _pauseRegistered;
+    }
+
+    private IntPtr HotKeyHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WmHotKey && wParam.ToInt32() == PauseHotKeyId && _vm is not null)
+        {
+            handled = true;
+            if (_vm.Governance.EmergencyStopCommand.CanExecute(null)) _vm.Governance.EmergencyStopCommand.Execute(null);
+        }
+        return IntPtr.Zero;
+    }
+
+    public ICommand FocusAddressCommand { get; }
+
+    public void Initialise(MainViewModel vm, PolicyEditorViewModel policies)
+    {
+        _vm = vm;
+        DataContext = vm;
+        PoliciesView.DataContext = policies;
+        vm.ConfirmPrompt = (title, text) => MessageBox.Show(this, text, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+        vm.PropertyChanged += OnVmChanged;
+        vm.Browser.TabAdded += (_, t) => Dispatcher.Invoke(() => AddTabView(t));
+        vm.Browser.TabRemoved += (_, t) => Dispatcher.Invoke(() => BrowserHost.Children.Remove(t.View));
+        vm.Browser.ActiveTabChanged += (_, t) => Dispatcher.Invoke(() => ShowTab(t));
+        vm.Governance.ApprovalArrived += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (!vm.IsPanelVisible) vm.IsPanelVisible = true;
+            SidePanel.SelectedItem = ApprovalsTab;
+            FlashIfInactive();
+        });
+        vm.Chat.QuestionArrived += (_, _) => Dispatcher.BeginInvoke(() => { if (vm.Governance.PendingApprovalCount == 0) SidePanel.SelectedItem = ChatTab; FlashIfInactive(); });
+        vm.Agents.PairingArrived += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (!vm.IsPanelVisible) vm.IsPanelVisible = true;
+            SidePanel.SelectedItem = DiagnosticsTab;
+            AgentsTab.IsSelected = true;
+            FlashIfInactive();
+        });
+        UpdateChrome();
+    }
+
+    private void FlashIfInactive()
+    {
+        if (IsActive) return;
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate(); // the OS may only flash the taskbar button; that is intended
+    }
+
+    private void AddTabView(BrowserTab tab)
+    {
+        tab.View.Visibility = Visibility.Hidden;
+        if (!BrowserHost.Children.Contains(tab.View)) BrowserHost.Children.Add(tab.View);
+        EmptyHint.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowTab(BrowserTab? tab)
+    {
+        foreach (var child in BrowserHost.Children.OfType<Microsoft.Web.WebView2.Wpf.WebView2>())
+            child.Visibility = tab is not null && child == tab.View ? Visibility.Visible : Visibility.Hidden;
+        EmptyHint.Visibility = tab is null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.EnvironmentLabel) or nameof(MainViewModel.ProfileConfirmed) or nameof(MainViewModel.Notification)
+            or nameof(MainViewModel.NotificationIsWarning) or nameof(MainViewModel.IsPanelVisible) or nameof(MainViewModel.ProfileStatus))
+            UpdateChrome();
+    }
+
+    private void UpdateChrome()
+    {
+        if (_vm is null) return;
+        EnvBadge.Background = (Brush)FindResource(_vm.EnvironmentLabel switch { "PROD" => "ProdBg", "UAT" => "UatBg", "DEV" => "DevBg", _ => "UnknownBg" });
+        ConfirmBar.Visibility = _vm.Runtime.Governance.Profile is not null && !_vm.ProfileConfirmed ? Visibility.Visible : Visibility.Collapsed;
+        NotificationBar.Visibility = string.IsNullOrEmpty(_vm.Notification) ? Visibility.Collapsed : Visibility.Visible;
+        NotificationBar.Background = (Brush)FindResource(_vm.NotificationIsWarning ? "WarnBg" : "OkBg");
+        NotificationText.Foreground = (Brush)FindResource(_vm.NotificationIsWarning ? "WarnFg" : "OkFg");
+        if (_vm.IsPanelVisible)
+        {
+            SidePanel.Visibility = Splitter.Visibility = Visibility.Visible;
+            if (PanelColumn.Width.Value < 50) PanelColumn.Width = new GridLength(440);
+        }
+        else
+        {
+            SidePanel.Visibility = Splitter.Visibility = Visibility.Collapsed;
+            PanelColumn.Width = new GridLength(0);
+        }
+    }
+
+    private void AddressBox_GotFocus(object sender, KeyboardFocusChangedEventArgs e) { if (_vm is not null) _vm.AddressFocused = true; }
+    private void AddressBox_LostFocus(object sender, KeyboardFocusChangedEventArgs e) { if (_vm is not null) _vm.AddressFocused = false; }
+
+    private void ManageProfiles_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is null) return;
+        new ProfileManagerWindow(_vm) { Owner = this }.ShowDialog();
+    }
+
+    private void Unrestricted_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is null) return;
+        if (_vm.Runtime.Agents.Agents.All(a => a.IsRevoked))
+        {
+            MessageBox.Show(this, "No agent is paired. Pair an agent first (bridge pair).", "Unrestricted override", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var dlg = new UnrestrictedWindow(new UnrestrictedViewModel(_vm.Runtime, _vm.OperatorIdentity, _vm.ActiveTab?.TabId)) { Owner = this };
+        if (dlg.ShowDialog() == true) _vm.Governance.Refresh();
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (_vm is not null && (_vm.Runtime.Dispatcher.Recent(50).Any(a => a.State == ActionState.Executing) || _vm.Runtime.Leases.Active.Count > 0))
+        {
+            if (MessageBox.Show(this, "An agent action is executing or an unrestricted lease is active. Exit anyway? Leases are revoked and never restored.",
+                    "Exit", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            {
+                e.Cancel = true;
+                return;
+            }
+        }
+        base.OnClosing(e);
+    }
+}

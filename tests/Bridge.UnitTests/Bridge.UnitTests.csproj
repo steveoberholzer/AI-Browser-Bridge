@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Compile Include="..\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <ProjectReference Include="..\..\src\Bridge.Core\Bridge.Core.csproj" />
+    <ProjectReference Include="..\..\src\Bridge.Governance\Bridge.Governance.csproj" />
+    <ProjectReference Include="..\..\src\Bridge.Recording\Bridge.Recording.csproj" />
+    <ProjectReference Include="..\..\src\Bridge.Knowledge\Bridge.Knowledge.csproj" />
+    <ProjectReference Include="..\..\src\Bridge.Operator\Bridge.Operator.csproj" />
+    <ProjectReference Include="..\..\src\Bridge.Audit\Bridge.Audit.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,29 @@
+{
+  "procedureId": "fixture-crm.create-contact",
+  "title": "Create a contact in Fixture CRM",
+  "application": "Fixture CRM",
+  "scope": "generic",
+  "tags": ["crm", "contacts"],
+  "rationale": "Derived from the operator's recording 'Create contact' on the local test site.",
+  "content": {
+    "purpose": "Add a new contact record.",
+    "preconditions": ["Signed in to Fixture CRM", "Operator has confirmed the profile"],
+    "inputs": [
+      { "name": "firstName", "required": true, "description": "Given name" },
+      { "name": "lastName", "required": true, "description": "Family name (legal name)" },
+      { "name": "account", "required": false, "description": "Account to link the contact to" }
+    ],
+    "steps": [
+      { "intent": "Open the New contact form", "verify": "Heading 'New contact' is visible", "risk": "low", "locators": [{ "role": "link", "name": "Form" }] },
+      { "intent": "Fill First name and Last name", "risk": "medium", "locators": [{ "label": "First name" }, { "label": "Last name" }] },
+      { "intent": "Choose the account", "risk": "medium", "locators": [{ "label": "Account" }] },
+      { "intent": "Press Save", "verify": "The contact appears in the Contacts list", "risk": "medium", "locators": [{ "role": "button", "name": "Save" }] }
+    ],
+    "exceptions": [
+      { "condition": "Save returns 'duplicate contact'", "action": "Stop and ask the operator whether to update the existing contact." }
+    ],
+    "success": "The new contact is listed on the Contacts page.",
+    "businessRules": ["Use the customer's legal name."],
+    "knownLimitations": ["Never type into the password, verification code or API token fields."]
+  }
+}
