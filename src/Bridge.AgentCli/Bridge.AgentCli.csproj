@@ -4,6 +4,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <AssemblyName>bridge</AssemblyName>
     <RootNamespace>Bridge.AgentCli</RootNamespace>
+    <AibbStampBuild>true</AibbStampBuild>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />

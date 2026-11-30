@@ -8,6 +8,7 @@ using Bridge.Core.Models;
 using Bridge.Core.Contracts;
 using Bridge.Core.Util;
 using Bridge.Desktop.ViewModels;
+using Bridge.Desktop.Views;
 using Bridge.Governance;
 using Bridge.Knowledge;
 using Bridge.Operator;
@@ -58,23 +59,47 @@ public partial class App : Application
         UserOnlyAcl.ApplyToDirectory(BridgePaths.DataRoot);
         _logs = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Information).AddProvider(new FileLoggerProvider(BridgePaths.Logs, LogLevel.Information, settings.LogRetentionDays)));
         var log = _logs.CreateLogger("App");
-        log.LogInformation("Starting AI Browser Bridge {Version}; WebView2 {Runtime}", typeof(App).Assembly.GetName().Version, WebViewBrowserController.RuntimeVersion());
+        log.LogInformation("Starting AI Browser Bridge {Version}; WebView2 {Runtime}", BuildInfo.Current.Display, WebViewBrowserController.RuntimeVersion());
         ApplyTheme(settings.Theme);
+        // Dark title bars follow the theme for every window, including ones opened later.
+        EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent, new RoutedEventHandler((s, _) =>
+            WindowTheming.Apply((Window)s, settings.Theme == "Dark")));
 
+        _splash = new SplashWindow(BuildInfo.Current);
+        _splash.Show();
+        var splashShown = DateTime.UtcNow;
         try
         {
-            await ComposeAsync(settings, log);
+            await ComposeAsync(settings, log, splashShown);
         }
         catch (Exception ex)
         {
+            CloseSplash();
             log.LogCritical(ex, "Startup failed");
             MessageBox.Show("AI Browser Bridge could not start: " + ex.Message, "AI Browser Bridge", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
     }
 
-    private async Task ComposeAsync(AppSettings settings, ILogger log)
+    private SplashWindow? _splash;
+
+    /// <summary>Shows a start-up step on the splash and lets it paint before the (synchronous) step runs.</summary>
+    private async Task SplashStatusAsync(string text)
     {
+        if (_splash is null) return;
+        _splash.SetStatus(text);
+        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
+    }
+
+    private void CloseSplash()
+    {
+        _splash?.Close();
+        _splash = null;
+    }
+
+    private async Task ComposeAsync(AppSettings settings, ILogger log, DateTime splashShown)
+    {
+        await SplashStatusAsync("Opening local databases…");
         IClockHolder.Clock = new SystemClock();
         var clock = IClockHolder.Clock;
         var db = new BridgeDatabase(BridgePaths.KnowledgeDb);
@@ -88,6 +113,7 @@ public partial class App : Application
         var recordings = new RecordingService(new SqliteRecordingStore(db), clock, _audit);
         var packs = new KnowledgePackService(knowledge, clock);
 
+        await SplashStatusAsync("Preparing the browser…");
         var main = new MainWindow();
         var ui = new WpfDispatcher(Dispatcher);
         var prompts = new DesktopPrompts(main);
@@ -127,7 +153,7 @@ public partial class App : Application
         var vm = new MainViewModel(rt, browser, _api, recordings, settings, governance, activity, chat, teaching, knowledgeVm, agents, auditVm, ui, OperatorIdentity);
         vm.ThemeChanged += (_, _) => ApplyTheme(settings.Theme);
         vm.Diagnostics.EnvironmentInfo =
-            $"AI Browser Bridge {typeof(App).Assembly.GetName().Version}\nWebView2 runtime {WebViewBrowserController.RuntimeVersion()}\n.NET {Environment.Version}\n" +
+            $"AI Browser Bridge {BuildInfo.Current.Display}\nWebView2 runtime {WebViewBrowserController.RuntimeVersion()}\n.NET {Environment.Version}\n" +
             $"Data folder {BridgePaths.DataRoot}\nOrg restrictions file {OrgRestrictions.FilePath} ({(File.Exists(OrgRestrictions.FilePath) ? "present" : "absent: defaults")})";
         prompts.Notifier = vm.Notify;
         var lastState = RecordingState.Stopped;
@@ -140,11 +166,16 @@ public partial class App : Application
         };
 
         main.Initialise(vm, new PolicyEditorViewModel(rt, OperatorIdentity));
-        MainWindow = main;
-        main.Show();
-
+        await SplashStatusAsync("Starting the local agent API…");
         try { await _api.StartAsync(); }
         catch (Exception ex) { log.LogError(ex, "API failed to start"); vm.Notify("Agent API could not start: " + ex.Message, true); }
+
+        // Keep the splash up long enough to be read (it would otherwise flash), then hand over to the main window.
+        var shownFor = DateTime.UtcNow - splashShown;
+        if (shownFor < TimeSpan.FromMilliseconds(1200)) await Task.Delay(TimeSpan.FromMilliseconds(1200) - shownFor);
+        MainWindow = main;
+        main.Show();
+        CloseSplash();
         vm.RefreshStatus();
 
         // First run: create a local test-site profile so the demo works without configuration (DEV, loopback only).
@@ -175,6 +206,7 @@ public partial class App : Application
         var dicts = Resources.MergedDictionaries;
         var uri = new Uri($"Themes/{(theme == "Dark" ? "Dark" : "Light")}.xaml", UriKind.Relative);
         dicts[0] = new ResourceDictionary { Source = uri };
+        foreach (Window w in Windows) WindowTheming.Apply(w, theme == "Dark");
     }
 
     protected override async void OnExit(ExitEventArgs e)

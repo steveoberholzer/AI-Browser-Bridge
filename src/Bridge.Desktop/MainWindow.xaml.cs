@@ -1,5 +1,6 @@
 ﻿using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Bridge.Browser;
@@ -52,6 +53,10 @@ public partial class MainWindow : Window
     }
 
     public ICommand FocusAddressCommand { get; }
+
+    /// <summary>Shown in the status bar, e.g. "v1.0.0 · build 3 (07ab2d7)".</summary>
+    public string VersionText { get; } = $"v{Bridge.Core.Util.BuildInfo.Current.Version} · build {Bridge.Core.Util.BuildInfo.Current.BuildNumber}" +
+        (Bridge.Core.Util.BuildInfo.Current.Commit is { } c ? $" ({c}{(Bridge.Core.Util.BuildInfo.Current.LocalChanges ? "+" : "")})" : "");
 
     public void Initialise(MainViewModel vm, PolicyEditorViewModel policies)
     {
@@ -111,11 +116,12 @@ public partial class MainWindow : Window
     private void UpdateChrome()
     {
         if (_vm is null) return;
-        EnvBadge.Background = (Brush)FindResource(_vm.EnvironmentLabel switch { "PROD" => "ProdBg", "UAT" => "UatBg", "DEV" => "DevBg", _ => "UnknownBg" });
+        // Resource references (not FindResource) so the colours follow a theme switch.
+        EnvBadge.SetResourceReference(Border.BackgroundProperty, _vm.EnvironmentLabel switch { "PROD" => "ProdBg", "UAT" => "UatBg", "DEV" => "DevBg", _ => "UnknownBg" });
         ConfirmBar.Visibility = _vm.Runtime.Governance.Profile is not null && !_vm.ProfileConfirmed ? Visibility.Visible : Visibility.Collapsed;
         NotificationBar.Visibility = string.IsNullOrEmpty(_vm.Notification) ? Visibility.Collapsed : Visibility.Visible;
-        NotificationBar.Background = (Brush)FindResource(_vm.NotificationIsWarning ? "WarnBg" : "OkBg");
-        NotificationText.Foreground = (Brush)FindResource(_vm.NotificationIsWarning ? "WarnFg" : "OkFg");
+        NotificationBar.SetResourceReference(Border.BackgroundProperty, _vm.NotificationIsWarning ? "WarnBg" : "OkBg");
+        NotificationText.SetResourceReference(TextBlock.ForegroundProperty, _vm.NotificationIsWarning ? "WarnFg" : "OkFg");
         if (_vm.IsPanelVisible)
         {
             SidePanel.Visibility = Splitter.Visibility = Visibility.Visible;

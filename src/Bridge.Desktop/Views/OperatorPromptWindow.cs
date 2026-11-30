@@ -45,8 +45,7 @@ public sealed class OperatorPromptWindow : Window
         root.Children.Add(text);
         root.Children.Add(buttons);
         Content = root;
-        SetResourceReference(BackgroundProperty, "WindowBg");
-        SetResourceReference(ForegroundProperty, "Fg");
+        SetResourceReference(StyleProperty, "AppWindow");
     }
 
     private void Finish(bool allowed)

@@ -260,3 +260,27 @@ public static class BridgePaths
 }
 
 public sealed record DiscoveryInfo(int Port, int ProcessId, string Version, DateTimeOffset StartedUtc, string BaseUrl);
+
+/// <summary>Version, build number and commit of an entry assembly (stamped by Directory.Build.targets and the SDK).</summary>
+public sealed record BuildInfo(string Version, string BuildNumber, string? Commit, bool LocalChanges, DateTime? BuiltUtc)
+{
+    public static BuildInfo Current { get; } = For(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(BuildInfo).Assembly);
+
+    public static BuildInfo For(System.Reflection.Assembly assembly)
+    {
+        var info = assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "0.0.0";
+        var plus = info.IndexOf('+');
+        var version = plus >= 0 ? info[..plus] : info;
+        var commit = plus >= 0 ? info[(plus + 1)..] : null;
+        if (commit is { Length: > 7 }) commit = commit[..7];
+        var meta = assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+            .OfType<System.Reflection.AssemblyMetadataAttribute>().ToDictionary(a => a.Key, a => a.Value);
+        DateTime? built = null;
+        try { if (assembly.Location is { Length: > 0 } loc) built = File.GetLastWriteTimeUtc(loc); } catch (Exception) { }
+        return new BuildInfo(version, meta.GetValueOrDefault("BuildNumber") ?? "0", commit, meta.GetValueOrDefault("LocalChanges") == "true", built);
+    }
+
+    /// <summary>e.g. "1.0.0 (build 3, 07ab2d7)" or "1.0.0 (build 3, 07ab2d7 + local changes)".</summary>
+    public string Display => $"{Version} (build {BuildNumber}{(Commit is null ? "" : ", " + Commit)}{(LocalChanges ? " + local changes" : "")})";
+}

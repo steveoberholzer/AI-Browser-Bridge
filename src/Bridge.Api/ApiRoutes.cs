@@ -90,7 +90,7 @@ public static class ApiRoutes
             var tabs = agent.Scopes.Contains(AgentScopes.BrowserRead) ? s.Browser.GetTabs().Select(t => SafeTab(t, profile)).ToList() : [];
             return ApiResults.Ok(ctx, new
             {
-                bridge = new { version = typeof(ApiRoutes).Assembly.GetName().Version?.ToString(), apiVersion = BridgeApiHost.ApiVersion },
+                bridge = new { version = BuildInfo.Current.Version, build = BuildInfo.Current.BuildNumber, commit = BuildInfo.Current.Commit, apiVersion = BridgeApiHost.ApiVersion },
                 agent = new { agent.Id, agent.Name, agent.Scopes },
                 mode = gov.Mode,
                 effectiveMode = lease is not null ? OperatingMode.Unrestricted : gov.Mode,

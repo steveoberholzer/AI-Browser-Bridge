@@ -5,7 +5,13 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>AiBrowserBridge</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AibbStampBuild>true</AibbStampBuild>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\logo-256.png" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Bridge.Core\Bridge.Core.csproj" />
     <ProjectReference Include="..\Bridge.Browser\Bridge.Browser.csproj" />

@@ -1,0 +1,28 @@
+<Project>
+  <!--
+    Build number for projects that set AibbStampBuild=true (the desktop app and the CLI):
+    - BuildNumber = git commit count (monotonic for a branch), unless passed in, e.g. dotnet build -p:BuildNumber=123 in CI.
+    - FileVersion = $(Version).$(BuildNumber); the commit hash is already added to InformationalVersion by the SDK.
+    - AssemblyMetadata LocalChanges=true when the build contains uncommitted changes to tracked files.
+  -->
+  <Target Name="AibbStampBuildNumber" BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo" Condition="'$(AibbStampBuild)' == 'true'">
+    <Exec Condition="'$(BuildNumber)' == ''" Command="git rev-list --count HEAD" WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" EchoOff="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="AibbCommitCount" />
+      <Output TaskParameter="ExitCode" PropertyName="AibbGitExit" />
+    </Exec>
+    <Exec Command="git status --porcelain --untracked-files=no" WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" EchoOff="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="AibbGitStatus" />
+    </Exec>
+    <PropertyGroup>
+      <BuildNumber Condition="'$(BuildNumber)' == '' and '$(AibbGitExit)' == '0'">$(AibbCommitCount)</BuildNumber>
+      <BuildNumber Condition="'$(BuildNumber)' == ''">0</BuildNumber>
+      <FileVersion>$(Version).$(BuildNumber)</FileVersion>
+    </PropertyGroup>
+    <ItemGroup>
+      <AssemblyMetadata Include="BuildNumber" Value="$(BuildNumber)" />
+      <AssemblyMetadata Include="LocalChanges" Value="true" Condition="'$(AibbGitStatus)' != ''" />
+    </ItemGroup>
+  </Target>
+</Project>

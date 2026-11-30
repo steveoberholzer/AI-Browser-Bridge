@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:v="clr-namespace:Bridge.Desktop.Views"
         Title="AI Browser Bridge" Width="1440" Height="900" MinWidth="900" MinHeight="560"
-        Background="{DynamicResource WindowBg}" Foreground="{DynamicResource Fg}"
+        Style="{StaticResource AppWindow}" Icon="Assets/app.ico"
         AutomationProperties.AutomationId="MainWindow">
   <Window.InputBindings>
     <!-- Emergency stop: always available (Ctrl+Shift+X or Pause/Break). -->
@@ -19,7 +19,11 @@
 
   <DockPanel>
     <!-- ======================= Status bar ======================= -->
-    <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="8,3">
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="10,4"
+            TextElement.Foreground="{DynamicResource SubtleFg}" TextElement.FontSize="12">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Right" Text="{Binding VersionText, RelativeSource={RelativeSource AncestorType=Window}}" Margin="16,0,0,0"
+                   AutomationProperties.AutomationId="VersionText" />
       <WrapPanel>
         <TextBlock Text="{Binding ApiStatus}" Margin="0,0,16,0" AutomationProperties.AutomationId="ApiStatus" />
         <TextBlock Text="{Binding AgentStatus}" Margin="0,0,16,0" AutomationProperties.AutomationId="AgentStatus" />
@@ -31,10 +35,11 @@
         <TextBlock Text="{Binding RecordingStatus}" Margin="0,0,16,0" />
         <TextBlock Margin="0,0,16,0"><Run Text="Mode:" /> <Run Text="{Binding Governance.SelectedMode, Mode=OneWay}" FontWeight="Bold" /></TextBlock>
       </WrapPanel>
+      </DockPanel>
     </Border>
 
     <!-- ======================= Toolbar ======================= -->
-    <Border DockPanel.Dock="Top" Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="6,4">
+    <Border DockPanel.Dock="Top" Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="8,6">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
@@ -42,12 +47,13 @@
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
         <StackPanel Orientation="Horizontal">
-          <Button Content="◀" ToolTip="Back (Alt+Left)" Command="{Binding BackCommand}" AutomationProperties.Name="Back" />
-          <Button Content="▶" ToolTip="Forward (Alt+Right)" Command="{Binding ForwardCommand}" AutomationProperties.Name="Forward" />
-          <Button Content="⟳" ToolTip="Reload (F5)" Command="{Binding ReloadCommand}" AutomationProperties.Name="Reload" />
-          <Button Content="✕" ToolTip="Stop loading" Command="{Binding StopLoadingCommand}" AutomationProperties.Name="Stop loading" />
+          <Image Source="Assets/app.ico" Width="22" Height="22" Margin="4,0,10,0" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" ToolTip="AI Browser Bridge" />
+          <Button Style="{StaticResource IconButton}" Content="&#xE72B;" ToolTip="Back (Alt+Left)" Command="{Binding BackCommand}" AutomationProperties.Name="Back" />
+          <Button Style="{StaticResource IconButton}" Content="&#xE72A;" ToolTip="Forward (Alt+Right)" Command="{Binding ForwardCommand}" AutomationProperties.Name="Forward" />
+          <Button Style="{StaticResource IconButton}" Content="&#xE72C;" ToolTip="Reload (F5)" Command="{Binding ReloadCommand}" AutomationProperties.Name="Reload" />
+          <Button Style="{StaticResource IconButton}" Content="&#xE711;" ToolTip="Stop loading" Command="{Binding StopLoadingCommand}" AutomationProperties.Name="Stop loading" />
         </StackPanel>
-        <TextBox x:Name="AddressBox" Grid.Column="1" Margin="4,2" VerticalContentAlignment="Center" FontSize="13"
+        <TextBox x:Name="AddressBox" Grid.Column="1" Margin="6,0" Padding="10,5" VerticalContentAlignment="Center" FontSize="13"
                  Text="{Binding Address, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Address bar" AutomationProperties.AutomationId="AddressBox"
                  GotKeyboardFocus="AddressBox_GotFocus" LostKeyboardFocus="AddressBox_LostFocus">
           <TextBox.InputBindings>
@@ -55,23 +61,30 @@
           </TextBox.InputBindings>
         </TextBox>
         <StackPanel Grid.Column="2" Orientation="Horizontal">
-          <Button Content="Go" Command="{Binding GoCommand}" />
-          <TextBlock Text="Profile" VerticalAlignment="Center" Margin="10,0,4,0" />
+          <Button Content="Go" Command="{Binding GoCommand}" Style="{StaticResource Primary}" />
+          <Border Width="1" Margin="10,4" Background="{DynamicResource BorderBrush}" />
+          <TextBlock Text="Profile" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource SubtleFg}" />
           <ComboBox Width="200" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}" DisplayMemberPath="DisplayName"
                     AutomationProperties.Name="Browser profile" AutomationProperties.AutomationId="ProfileCombo" />
           <Button Content="Profiles…" Click="ManageProfiles_Click" AutomationProperties.AutomationId="ManageProfiles" />
-          <Border x:Name="EnvBadge" CornerRadius="3" Padding="8,2" Margin="6,2" VerticalAlignment="Center" ToolTip="Environment of the active profile (set by the operator)">
-            <TextBlock Text="{Binding EnvironmentLabel}" Foreground="White" FontWeight="Bold" AutomationProperties.AutomationId="EnvironmentBadge" />
+          <Border x:Name="EnvBadge" Style="{StaticResource Pill}" Margin="6,0" ToolTip="Environment of the active profile (set by the operator)">
+            <TextBlock Text="{Binding EnvironmentLabel}" Foreground="White" FontWeight="Bold" FontSize="11" AutomationProperties.AutomationId="EnvironmentBadge" />
           </Border>
-          <TextBlock Text="Mode" VerticalAlignment="Center" Margin="10,0,4,0" />
+          <Border Width="1" Margin="8,4" Background="{DynamicResource BorderBrush}" />
+          <TextBlock Text="Mode" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource SubtleFg}" />
           <ComboBox Width="110" ItemsSource="{Binding Governance.SelectableModes}" SelectedItem="{Binding Governance.SelectedMode}"
                     AutomationProperties.Name="Operating mode" AutomationProperties.AutomationId="ModeCombo" />
           <Button Content="Unrestricted…" Click="Unrestricted_Click" ToolTip="Grant a time-boxed unrestricted override lease to an agent"
                   AutomationProperties.AutomationId="UnrestrictedButton" />
-          <Button Content="■ EMERGENCY STOP" Style="{StaticResource Danger}" Command="{Binding Governance.EmergencyStopCommand}" Margin="8,2,2,2"
-                  ToolTip="Stop all agent activity now (Ctrl+Shift+X or Pause)" AutomationProperties.AutomationId="EmergencyStopButton" AutomationProperties.Name="Emergency stop" />
-          <Button Content="☰" ToolTip="Toggle side panel (Ctrl+F6)" Command="{Binding TogglePanelCommand}" AutomationProperties.Name="Toggle side panel" />
-          <Button Content="◐" ToolTip="Light / dark theme" Command="{Binding ToggleThemeCommand}" AutomationProperties.Name="Toggle theme" />
+          <Button Style="{StaticResource Danger}" Command="{Binding Governance.EmergencyStopCommand}" Margin="8,2,6,2"
+                  ToolTip="Stop all agent activity now (Ctrl+Shift+X or Pause)" AutomationProperties.AutomationId="EmergencyStopButton" AutomationProperties.Name="Emergency stop">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Style="{StaticResource Icon}" Text="&#xE71A;" FontSize="12" Margin="0,0,7,0" />
+              <TextBlock Text="EMERGENCY STOP" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Style="{StaticResource IconButton}" Content="&#xE90D;" ToolTip="Toggle side panel (Ctrl+F6)" Command="{Binding TogglePanelCommand}" AutomationProperties.Name="Toggle side panel" />
+          <Button Style="{StaticResource IconButton}" Content="&#xE793;" ToolTip="Light / dark theme" Command="{Binding ToggleThemeCommand}" AutomationProperties.Name="Toggle theme" />
         </StackPanel>
       </Grid>
     </Border>
@@ -81,7 +94,7 @@
       <Border Background="{DynamicResource DangerBg}" Padding="10,6" Visibility="{Binding Governance.IsUnrestrictedActive, Converter={StaticResource BoolToVis}}"
               AutomationProperties.AutomationId="UnrestrictedBanner">
         <DockPanel>
-          <Button DockPanel.Dock="Right" Content="Restore Safety Gates" Command="{Binding Governance.RestoreSafetyGatesCommand}" FontWeight="Bold"
+          <Button DockPanel.Dock="Right" Content="Restore Safety Gates" Command="{Binding Governance.RestoreSafetyGatesCommand}" Style="{StaticResource OnBanner}" Foreground="{DynamicResource DangerFg}"
                   AutomationProperties.AutomationId="RestoreSafetyGates" />
           <TextBlock DockPanel.Dock="Right" Text="{Binding Governance.LeaseCountdown}" Foreground="{DynamicResource DangerFg}" FontWeight="Bold" VerticalAlignment="Center" Margin="10,0" />
           <TextBlock Text="{Binding Governance.UnrestrictedBannerText}" Foreground="{DynamicResource DangerFg}" FontWeight="Bold" VerticalAlignment="Center" />
@@ -90,7 +103,7 @@
       <Border Background="{DynamicResource DangerBg}" Padding="10,6" Visibility="{Binding Governance.IsEmergencyStopped, Converter={StaticResource BoolToVis}}"
               AutomationProperties.AutomationId="StoppedBanner">
         <DockPanel>
-          <Button DockPanel.Dock="Right" Content="Resume (Supervised)" Command="{Binding Governance.ResumeCommand}" AutomationProperties.AutomationId="ResumeButton" />
+          <Button DockPanel.Dock="Right" Content="Resume (Supervised)" Command="{Binding Governance.ResumeCommand}" Style="{StaticResource OnBanner}" Foreground="{DynamicResource DangerFg}" AutomationProperties.AutomationId="ResumeButton" />
           <TextBlock Foreground="{DynamicResource DangerFg}" FontWeight="Bold" VerticalAlignment="Center"
                      Text="EMERGENCY STOP ACTIVE - all agent actions are rejected. In-flight actions are marked 'outcome unknown': verify them in the Activity tab. Nothing was rolled back." />
         </DockPanel>
@@ -107,16 +120,17 @@
       </Border>
       <Border Padding="10,4" x:Name="NotificationBar" AutomationProperties.AutomationId="NotificationBar">
         <DockPanel>
-          <Button DockPanel.Dock="Right" Content="Dismiss" Command="{Binding DismissNotificationCommand}" />
+          <Button DockPanel.Dock="Right" Content="Dismiss" Command="{Binding DismissNotificationCommand}" Style="{StaticResource Ghost}"
+                  Foreground="{Binding Foreground, ElementName=NotificationText}" />
           <TextBlock x:Name="NotificationText" Text="{Binding Notification}" VerticalAlignment="Center" />
         </DockPanel>
       </Border>
     </StackPanel>
 
     <!-- ======================= Tabs strip ======================= -->
-    <Border DockPanel.Dock="Top" Background="{DynamicResource WindowBg}" Padding="4,3,4,0">
+    <Border DockPanel.Dock="Top" Background="{DynamicResource WindowBg}" Padding="6,5,6,0">
       <DockPanel>
-        <Button DockPanel.Dock="Right" Content="＋" ToolTip="New tab (Ctrl+T)" Command="{Binding NewTabCommand}" AutomationProperties.Name="New tab" AutomationProperties.AutomationId="NewTabButton" />
+        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE710;" ToolTip="New tab (Ctrl+T)" Command="{Binding NewTabCommand}" AutomationProperties.Name="New tab" AutomationProperties.AutomationId="NewTabButton" />
         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
           <ItemsControl ItemsSource="{Binding Tabs}">
             <ItemsControl.ItemsPanel>
@@ -124,25 +138,27 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate>
-                <Border x:Name="TabBorder" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="4,4,0,0" Margin="0,0,2,0"
-                        Background="{DynamicResource CardBg}" MaxWidth="240">
+                <Border x:Name="TabBorder" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,1,1,0" CornerRadius="8,8,0,0" Margin="0,0,3,0"
+                        Background="{DynamicResource CardBg}" MaxWidth="250">
                   <StackPanel Orientation="Horizontal">
-                    <Button Background="Transparent" BorderThickness="0" Padding="8,3" ToolTip="{Binding Url}"
+                    <Button Style="{StaticResource Ghost}" Margin="0" Padding="12,5,4,5" ToolTip="{Binding Url}"
                             Command="{Binding DataContext.ActivateTabCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"
                             AutomationProperties.Name="{Binding Title}">
                       <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="⏳ " Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE895;" FontSize="11" Margin="0,0,6,0" Foreground="{DynamicResource Accent}"
+                                   Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
                         <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="190" />
                       </StackPanel>
                     </Button>
-                    <Button Content="×" Background="Transparent" BorderThickness="0" Padding="4,0" MinWidth="0" ToolTip="Close tab"
+                    <Button Style="{StaticResource IconButton}" Content="&#xE711;" FontSize="10" Width="26" Height="26" MinHeight="0" MinWidth="0" Margin="0,0,4,0" ToolTip="Close tab"
                             Command="{Binding DataContext.CloseTabCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"
                             AutomationProperties.Name="Close tab" />
                   </StackPanel>
                 </Border>
                 <DataTemplate.Triggers>
                   <DataTrigger Binding="{Binding IsActive}" Value="True">
-                    <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource SelBg}" />
+                    <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource PanelBg}" />
+                    <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource Accent}" />
                     <Setter TargetName="TabBorder" Property="BorderThickness" Value="1,2,1,0" />
                   </DataTrigger>
                 </DataTemplate.Triggers>
@@ -160,11 +176,14 @@
         <ColumnDefinition Width="Auto" />
         <ColumnDefinition x:Name="PanelColumn" Width="440" MinWidth="0" />
       </Grid.ColumnDefinitions>
-      <Grid x:Name="BrowserHost" Background="White">
-        <TextBlock x:Name="EmptyHint" Foreground="#666" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14" TextAlignment="Center"
-                   Text="No tab open. Select a profile and press ＋ (Ctrl+T)." />
+      <Grid x:Name="BrowserHost" Background="{DynamicResource BrowserBg}">
+        <StackPanel x:Name="EmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Image Source="Assets/logo-256.png" Width="72" Height="72" Opacity="0.85" Margin="0,0,0,14" RenderOptions.BitmapScalingMode="HighQuality" />
+          <TextBlock Text="No tab open" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" />
+          <TextBlock Text="Select a profile, then press + or Ctrl+T." Style="{StaticResource Subtle}" FontSize="13" TextAlignment="Center" Margin="0,4,0,0" />
+        </StackPanel>
       </Grid>
-      <GridSplitter x:Name="Splitter" Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="{DynamicResource BorderBrush}" ResizeBehavior="PreviousAndNext" />
+      <GridSplitter x:Name="Splitter" Grid.Column="1" Width="6" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext" />
       <TabControl x:Name="SidePanel" Grid.Column="2" AutomationProperties.AutomationId="SidePanel">
         <TabItem Header="Activity" ToolTip="Agent activity" AutomationProperties.AutomationId="ActivityTab"><v:ActivityView DataContext="{Binding Activity}" /></TabItem>
         <TabItem x:Name="ApprovalsTab" AutomationProperties.AutomationId="ApprovalsTab">

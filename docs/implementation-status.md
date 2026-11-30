@@ -93,6 +93,7 @@ requires fresh approval" and the audit inspection in step 27.
 | Blocked requests appeared twice in the network log | The bridge's block marker is merged into DevTools' entry; it's logged on its own only if DevTools never reports the request |
 | Requests from cross-origin (out-of-process) frames were missing from the network log | DevTools auto-attaches to frame and dedicated-worker sessions and enables Network there. Frame documents, which no DevTools session reports, are recorded from WebView2 frame navigation events. |
 | `--no-wait` still printed "Waiting for operator approval…" | It now prints the follow-up `action-status` command instead |
+| Dark theme: buttons, combo boxes, lists, tabs and scroll bars kept the light Windows chrome with white text (very low contrast) | Every control used by the app now has a theme-aware template (`Themes/Styles.xaml`). Palettes were extended (hover, pressed, focus, header, scroll bar, tooltip) and chosen for WCAG AA text contrast. Hard-coded colours were removed, colours set from code use resource references so they follow a live theme switch, and the native title bar follows the theme. Checked by screenshots of the main window and the Profiles dialog in both themes. |
 
 ## Network interception coverage (measured)
 
@@ -132,6 +133,13 @@ All of the earlier known gaps were fixed (see the table above). What remains is 
 - Guaranteed read-only behaviour on arbitrary sites, and guaranteed prevention of server-side mutations (see docs/security.md).
 - Compatibility with every web application isn't claimed. Tested against the local fixture only. Azure Portal, Zoho,
   Nintex, K2 and SharePoint weren't tested (no live customer systems were used).
+
+## Look and feel
+
+- App icon and logo (`scripts/make-icon.ps1`), Segoe Fluent toolbar icons, and an empty-state view when no tab is open.
+- Start-up splash with version, build number, commit and build time. It shows the start-up step and stays at least
+  1.2 s. The main window appears only after the API has started.
+- Version and build in the status bar.
 
 ## Not tested
 

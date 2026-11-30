@@ -1,22 +1,37 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <SolidColorBrush x:Key="WindowBg" Color="#FFF5F6F8" />
+  <!-- Light palette. Text colours meet WCAG AA (4.5:1) against the surfaces they are used on. -->
+  <SolidColorBrush x:Key="WindowBg" Color="#FFF3F4F6" />
   <SolidColorBrush x:Key="PanelBg" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="CardBg" Color="#FFF6F8FA" />
   <SolidColorBrush x:Key="ControlBg" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="ButtonBg" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="ButtonBorder" Color="#FFCBD2DA" />
+  <SolidColorBrush x:Key="BorderBrush" Color="#FFDDE1E6" />
+  <SolidColorBrush x:Key="BorderStrong" Color="#FF9AA4B0" />
+  <SolidColorBrush x:Key="HoverOverlay" Color="#0D000000" />
+  <SolidColorBrush x:Key="PressedOverlay" Color="#1C000000" />
   <SolidColorBrush x:Key="Fg" Color="#FF1B1F24" />
-  <SolidColorBrush x:Key="SubtleFg" Color="#FF57606A" />
-  <SolidColorBrush x:Key="BorderBrush" Color="#FFD0D7DE" />
+  <SolidColorBrush x:Key="SubtleFg" Color="#FF59626E" />
   <SolidColorBrush x:Key="Accent" Color="#FF0B63CE" />
   <SolidColorBrush x:Key="AccentFg" Color="#FFFFFFFF" />
-  <SolidColorBrush x:Key="DangerBg" Color="#FFB00020" />
+  <SolidColorBrush x:Key="AccentSoft" Color="#FFE3EEFC" />
+  <SolidColorBrush x:Key="FocusBrush" Color="#FF0B63CE" />
+  <SolidColorBrush x:Key="SelBg" Color="#FFDCEBFF" />
+  <SolidColorBrush x:Key="RowHoverBg" Color="#FFF0F4F9" />
+  <SolidColorBrush x:Key="HeaderBg" Color="#FFF6F8FA" />
+  <SolidColorBrush x:Key="ScrollThumb" Color="#FFC3C9D1" />
+  <SolidColorBrush x:Key="ScrollThumbHover" Color="#FFA3ABB6" />
+  <SolidColorBrush x:Key="ToolTipBg" Color="#FF1F2329" />
+  <SolidColorBrush x:Key="ToolTipFg" Color="#FFF3F4F6" />
+  <SolidColorBrush x:Key="BrowserBg" Color="#FFFFFFFF" />
+  <SolidColorBrush x:Key="DangerBg" Color="#FFC4222B" />
   <SolidColorBrush x:Key="DangerFg" Color="#FFFFFFFF" />
   <SolidColorBrush x:Key="WarnBg" Color="#FFFFF4CE" />
   <SolidColorBrush x:Key="WarnFg" Color="#FF5C4400" />
   <SolidColorBrush x:Key="OkBg" Color="#FFDDF4E4" />
   <SolidColorBrush x:Key="OkFg" Color="#FF0F5323" />
-  <SolidColorBrush x:Key="CardBg" Color="#FFF0F3F6" />
-  <SolidColorBrush x:Key="ProdBg" Color="#FFB00020" />
+  <SolidColorBrush x:Key="ProdBg" Color="#FFC4222B" />
   <SolidColorBrush x:Key="UatBg" Color="#FFB26A00" />
   <SolidColorBrush x:Key="DevBg" Color="#FF1F7A3A" />
   <SolidColorBrush x:Key="UnknownBg" Color="#FF6E40C9" />
-  <SolidColorBrush x:Key="SelBg" Color="#FFDCEBFF" />
 </ResourceDictionary>
