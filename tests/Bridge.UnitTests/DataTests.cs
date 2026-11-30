@@ -229,6 +229,22 @@ public class KnowledgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Rendered_markdown_follows_status_changes_including_deprecated_predecessors()
+    {
+        var v1 = await _t.Knowledge.AddVersionAsync(Proc(), Content(), "op", "op", KnowledgeStatus.Review, false);
+        Assert.Contains("(review)", v1.Markdown);
+        var approved = await _t.Knowledge.TransitionAsync(v1.ProcedureId, 1, KnowledgeStatus.Approved, "op");
+        Assert.Contains("(approved)", approved.Markdown);
+        Assert.DoesNotContain("(review)", approved.Markdown);
+
+        await _t.Knowledge.AddVersionAsync(Proc(), Content(), "op", "op", KnowledgeStatus.Review, false);
+        await _t.Knowledge.TransitionAsync(v1.ProcedureId, 2, KnowledgeStatus.Approved, "op");
+        var old = await _t.Knowledge.GetVersionAsync(v1.ProcedureId, 1, false);
+        Assert.Equal(KnowledgeStatus.Deprecated, old!.Status);
+        Assert.Contains("(deprecated)", old.Markdown);
+    }
+
+    [Fact]
     public async Task Shipped_sample_pack_imports_as_untrusted_drafts()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

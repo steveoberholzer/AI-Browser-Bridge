@@ -301,6 +301,16 @@ public sealed class WebViewBrowserController : IBrowserController
             frame.WebMessageReceived += (_, m) => OnWebMessage(m.WebMessageAsJson);
             frame.DOMContentLoaded += (_, _) => { if (_recording) _ = SafeFrameScript(frame, "window.__aibb && window.__aibb.setRecording(true)"); };
             frame.Destroyed += (_, _) => tab.Frames.Remove(frame);
+            // An out-of-process frame's own document is fetched during navigation, before its DevTools session exists,
+            // so DevTools never reports it. Record it from the frame's navigation events (deduplicated in BrowserTab).
+            var navigations = new Dictionary<ulong, (string Uri, DateTimeOffset At)>();
+            frame.NavigationStarting += (_, n) => { if (navigations.Count < 100) navigations[n.NavigationId] = (n.Uri, DateTimeOffset.UtcNow); };
+            frame.NavigationCompleted += (_, n) =>
+            {
+                if (!navigations.Remove(n.NavigationId, out var started)) return;
+                tab.OnFrameDocumentLoaded(started.Uri, started.At, n.HttpStatusCode == 0 ? null : n.HttpStatusCode,
+                    n.IsSuccess ? null : n.WebErrorStatus.ToString());
+            };
         };
         core.WebResourceRequested += (_, e) =>
         {
@@ -308,7 +318,7 @@ public sealed class WebViewBrowserController : IBrowserController
             var method = e.Request.Method.ToUpperInvariant();
             if (method is "GET" or "HEAD" or "OPTIONS") return;
             e.Response = env.CreateWebResourceResponse(null, 403, "Blocked by AI Browser Bridge (Read Only)", "Content-Type: text/plain");
-            tab.Network.Add(new NetworkEntry { StartedUtc = DateTimeOffset.UtcNow, Method = method, Url = Redactor.RedactUrl(e.Request.Uri) ?? "", Status = 403, Blocked = true, Error = "Blocked: mutating HTTP method in Read Only mode" });
+            tab.OnBlockedByBridge(method, e.Request.Uri);
         };
         if (_readOnlyFilterActive) AddReadOnlyFilter(core);
 
@@ -364,15 +374,15 @@ public sealed class WebViewBrowserController : IBrowserController
         };
         core.GetDevToolsProtocolEventReceiver("Network.requestWillBeSent").DevToolsProtocolEventReceived += (_, e) =>
         {
-            try { using var doc = JsonDocument.Parse(e.ParameterObjectAsJson); tab.OnRequestWillBeSent(doc.RootElement); } catch (Exception) { }
+            try { using var doc = JsonDocument.Parse(e.ParameterObjectAsJson); tab.OnRequestWillBeSent(doc.RootElement, e.SessionId); } catch (Exception) { }
         };
         core.GetDevToolsProtocolEventReceiver("Network.responseReceived").DevToolsProtocolEventReceived += (_, e) =>
         {
-            try { using var doc = JsonDocument.Parse(e.ParameterObjectAsJson); tab.OnResponseReceived(doc.RootElement, Options.CaptureResponseHeaders); } catch (Exception) { }
+            try { using var doc = JsonDocument.Parse(e.ParameterObjectAsJson); tab.OnResponseReceived(doc.RootElement, Options.CaptureResponseHeaders, e.SessionId); } catch (Exception) { }
         };
         core.GetDevToolsProtocolEventReceiver("Network.loadingFinished").DevToolsProtocolEventReceived += (_, e) =>
         {
-            try { using var doc = JsonDocument.Parse(e.ParameterObjectAsJson); tab.OnLoadingFinished(doc.RootElement, null); } catch (Exception) { }
+            try { using var doc = JsonDocument.Parse(e.ParameterObjectAsJson); tab.OnLoadingFinished(doc.RootElement, null, session: e.SessionId); } catch (Exception) { }
         };
         core.GetDevToolsProtocolEventReceiver("Network.loadingFailed").DevToolsProtocolEventReceived += (_, e) =>
         {
@@ -380,10 +390,33 @@ public sealed class WebViewBrowserController : IBrowserController
             {
                 using var doc = JsonDocument.Parse(e.ParameterObjectAsJson);
                 var r = doc.RootElement;
-                tab.OnLoadingFinished(r, r.TryGetProperty("errorText", out var t) ? t.GetString() : "failed", r.TryGetProperty("blockedReason", out JsonElement _));
+                tab.OnLoadingFinished(r, r.TryGetProperty("errorText", out var t) ? t.GetString() : "failed", r.TryGetProperty("blockedReason", out JsonElement _), e.SessionId);
             }
             catch (Exception) { }
         };
+
+        // Out-of-process (cross-origin) frames and dedicated workers run in their own DevTools sessions, which the page
+        // session does not see. Auto-attach to them (flattened sessions) and enable Network there too; their events
+        // arrive through the same receivers with SessionId set.
+        const string autoAttach = "{\"autoAttach\":true,\"waitForDebuggerOnStart\":false,\"flatten\":true}";
+        core.GetDevToolsProtocolEventReceiver("Target.attachedToTarget").DevToolsProtocolEventReceived += async (_, e) =>
+        {
+            try
+            {
+                string? session, type;
+                using (var doc = JsonDocument.Parse(e.ParameterObjectAsJson))
+                {
+                    session = doc.RootElement.GetProperty("sessionId").GetString();
+                    type = doc.RootElement.GetProperty("targetInfo").GetProperty("type").GetString();
+                }
+                if (session is null || type is not ("iframe" or "worker")) return;
+                await core.CallDevToolsProtocolMethodForSessionAsync(session, "Network.enable", "{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0}");
+                if (type == "iframe") await core.CallDevToolsProtocolMethodForSessionAsync(session, "Target.setAutoAttach", autoAttach);
+            }
+            catch (Exception ex) { _log.LogDebug(ex, "Could not enable network diagnostics for an attached frame/worker"); }
+        };
+        try { await core.CallDevToolsProtocolMethodAsync("Target.setAutoAttach", autoAttach); }
+        catch (Exception ex) { _log.LogWarning(ex, "CDP auto-attach unavailable; cross-origin frame requests will not be listed"); }
     }
 
     private void OnWebMessage(string json)

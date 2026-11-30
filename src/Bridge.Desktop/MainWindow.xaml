@@ -92,7 +92,7 @@
         <DockPanel>
           <Button DockPanel.Dock="Right" Content="Resume (Supervised)" Command="{Binding Governance.ResumeCommand}" AutomationProperties.AutomationId="ResumeButton" />
           <TextBlock Foreground="{DynamicResource DangerFg}" FontWeight="Bold" VerticalAlignment="Center"
-                     Text="EMERGENCY STOP ACTIVE - all agent actions are rejected. In-flight actions are marked 'outcome unknown': verify them in Agent Activity. Nothing was rolled back." />
+                     Text="EMERGENCY STOP ACTIVE - all agent actions are rejected. In-flight actions are marked 'outcome unknown': verify them in the Activity tab. Nothing was rolled back." />
         </DockPanel>
       </Border>
       <Border Background="{DynamicResource WarnBg}" Padding="10,6" x:Name="ConfirmBar" AutomationProperties.AutomationId="ProfileConfirmBar">
@@ -166,22 +166,22 @@
       </Grid>
       <GridSplitter x:Name="Splitter" Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="{DynamicResource BorderBrush}" ResizeBehavior="PreviousAndNext" />
       <TabControl x:Name="SidePanel" Grid.Column="2" AutomationProperties.AutomationId="SidePanel">
-        <TabItem Header="Agent Activity" AutomationProperties.AutomationId="ActivityTab"><v:ActivityView DataContext="{Binding Activity}" /></TabItem>
+        <TabItem Header="Activity" ToolTip="Agent activity" AutomationProperties.AutomationId="ActivityTab"><v:ActivityView DataContext="{Binding Activity}" /></TabItem>
         <TabItem x:Name="ApprovalsTab" AutomationProperties.AutomationId="ApprovalsTab">
           <TabItem.Header>
-            <TextBlock><Run Text="Approvals" /> <Run Text="{Binding Governance.PendingApprovalCount, Mode=OneWay, StringFormat=({0})}" /></TextBlock>
+            <TextBlock><Run Text="Approvals" /><Run Text=" " /><Run Text="{Binding Governance.PendingApprovalCount, Mode=OneWay, StringFormat=({0})}" /></TextBlock>
           </TabItem.Header>
           <v:ApprovalsView DataContext="{Binding Governance}" />
         </TabItem>
-        <TabItem x:Name="ChatTab" Header="Operator Chat" AutomationProperties.AutomationId="ChatTab"><v:ChatView DataContext="{Binding Chat}" /></TabItem>
-        <TabItem Header="Teaching" AutomationProperties.AutomationId="TeachingTab"><v:TeachingView DataContext="{Binding Teaching}" /></TabItem>
+        <TabItem x:Name="ChatTab" Header="Chat" ToolTip="Operator chat: questions and messages" AutomationProperties.AutomationId="ChatTab"><v:ChatView DataContext="{Binding Chat}" /></TabItem>
+        <TabItem Header="Teach" ToolTip="Teaching: record a demonstration" AutomationProperties.AutomationId="TeachingTab"><v:TeachingView DataContext="{Binding Teaching}" /></TabItem>
         <TabItem x:Name="KnowledgeTab" Header="Knowledge" AutomationProperties.AutomationId="KnowledgeTab"><v:KnowledgeView DataContext="{Binding Knowledge}" /></TabItem>
-        <TabItem x:Name="DiagnosticsTab" Header="Diagnostics" AutomationProperties.AutomationId="DiagnosticsTab">
+        <TabItem x:Name="DiagnosticsTab" Header="Diagnostics" ToolTip="Agents &amp; pairing, policies, audit, console and network" AutomationProperties.AutomationId="DiagnosticsTab">
           <TabControl>
-            <TabItem x:Name="AgentsTab" Header="Agents &amp; pairing" AutomationProperties.AutomationId="AgentsTab"><v:AgentsView DataContext="{Binding Agents}" /></TabItem>
+            <TabItem x:Name="AgentsTab" Header="Agents" AutomationProperties.AutomationId="AgentsTab"><v:AgentsView DataContext="{Binding Agents}" /></TabItem>
             <TabItem Header="Policies" AutomationProperties.AutomationId="PoliciesTab"><v:PoliciesView x:Name="PoliciesView" /></TabItem>
             <TabItem Header="Audit" AutomationProperties.AutomationId="AuditTab"><v:AuditView DataContext="{Binding Audit}" /></TabItem>
-            <TabItem Header="Console / Network"><v:DiagnosticsView DataContext="{Binding}" /></TabItem>
+            <TabItem Header="Console / Network" AutomationProperties.AutomationId="ConsoleTab"><v:DiagnosticsView DataContext="{Binding}" /></TabItem>
           </TabControl>
         </TabItem>
       </TabControl>

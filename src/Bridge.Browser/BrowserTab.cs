@@ -73,9 +73,13 @@ public sealed class BrowserTab : INotifyPropertyChanged
     internal void CancelNavigationWait() => _navigation?.TrySetResult(null);
 
     // ---- CDP diagnostics (metadata only) ----
-    internal void OnRequestWillBeSent(JsonElement p)
+    // Request ids are only unique within a DevTools session; frames and workers have their own sessions.
+    private static string Key(JsonElement p, string? session) =>
+        string.IsNullOrEmpty(session) ? p.GetProperty("requestId").GetString()! : session + "/" + p.GetProperty("requestId").GetString();
+
+    internal void OnRequestWillBeSent(JsonElement p, string? session = null)
     {
-        var id = p.GetProperty("requestId").GetString()!;
+        var id = Key(p, session);
         var req = p.GetProperty("request");
         lock (_pending)
         {
@@ -87,9 +91,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     private readonly Dictionary<string, (int Status, IReadOnlyDictionary<string, string>? Headers)> _responses = [];
 
-    internal void OnResponseReceived(JsonElement p, bool captureHeaders)
+    internal void OnResponseReceived(JsonElement p, bool captureHeaders, string? session = null)
     {
-        var id = p.GetProperty("requestId").GetString()!;
+        var id = Key(p, session);
         var res = p.GetProperty("response");
         IReadOnlyDictionary<string, string>? headers = null;
         if (captureHeaders && res.TryGetProperty("headers", out var h) && h.ValueKind == JsonValueKind.Object)
@@ -97,15 +101,55 @@ public sealed class BrowserTab : INotifyPropertyChanged
         lock (_pending) _responses[id] = (res.TryGetProperty("status", out var s) ? s.GetInt32() : 0, headers);
     }
 
-    internal void OnLoadingFinished(JsonElement p, string? error, bool blocked = false)
+    // Requests the bridge blocked (Read Only). DevTools reports most of them too (as a plain 403), so a marker is merged
+    // into that entry; if DevTools never reports it (e.g. out-of-process frames), the marker is written on its own.
+    private readonly List<(DateTimeOffset At, string Method, string Url)> _blocked = [];
+    internal static TimeSpan BlockedMergeWindow { get; set; } = TimeSpan.FromSeconds(3);
+    private const string BlockedReason = "Blocked: mutating HTTP method in Read Only mode";
+
+    internal void OnBlockedByBridge(string method, string url)
     {
-        var id = p.GetProperty("requestId").GetString()!;
+        var marker = (DateTimeOffset.UtcNow, method, url);
+        lock (_pending) _blocked.Add(marker);
+        _ = Task.Delay(BlockedMergeWindow).ContinueWith(_ =>
+        {
+            bool unmerged;
+            lock (_pending) unmerged = _blocked.Remove(marker);
+            if (unmerged)
+                Network.Add(new NetworkEntry { StartedUtc = marker.Item1, Method = method, Url = Redactor.RedactUrl(url) ?? "", Status = 403, Blocked = true, Error = BlockedReason });
+        }, TaskScheduler.Default);
+    }
+
+    /// <summary>A frame finished loading its document. Added only if DevTools did not already report it (in-process frames).</summary>
+    internal void OnFrameDocumentLoaded(string url, DateTimeOffset started, int? status, string? error)
+    {
+        if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return; // about:blank, data:, etc.
+        var redacted = Redactor.RedactUrl(url) ?? "";
+        _ = Task.Delay(BlockedMergeWindow).ContinueWith(_ =>
+        {
+            var seen = Network.Snapshot().Any(e => e.Method == "GET" && e.Url == redacted && e.StartedUtc >= started.AddSeconds(-2));
+            if (!seen)
+                Network.Add(new NetworkEntry { StartedUtc = started, Method = "GET", Url = redacted, Status = status, ResourceType = "Document", Error = error });
+        }, TaskScheduler.Default);
+    }
+
+    internal void OnLoadingFinished(JsonElement p, string? error, bool blocked = false, string? session = null)
+    {
+        var id = Key(p, session);
         (DateTimeOffset Start, double StartTs, string Method, string Url, string? Type) req;
         (int Status, IReadOnlyDictionary<string, string>? Headers) res = default;
         lock (_pending)
         {
             if (!_pending.Remove(id, out req)) return;
             _responses.Remove(id, out res);
+            var mark = _blocked.FindIndex(m => m.Method == req.Method && m.Url == req.Url);
+            if (mark >= 0)
+            {
+                _blocked.RemoveAt(mark);
+                blocked = true;
+                error = BlockedReason;
+                if (res.Status == 0) res = (403, res.Headers);
+            }
         }
         var end = p.TryGetProperty("timestamp", out var ts) ? ts.GetDouble() : 0;
         Network.Add(new NetworkEntry

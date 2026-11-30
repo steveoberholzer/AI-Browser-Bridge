@@ -103,6 +103,29 @@ public sealed class SqliteKnowledgeRepository(BridgeDatabase db, IClock clock) :
     public Task<IReadOnlyList<Procedure>> ListProceduresAsync(CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<Procedure>>(db.QueryJson("SELECT Json FROM Procedures ORDER BY Title").Select(j => BridgeJson.Deserialize<Procedure>(j)!).ToList());
 
+    /// <summary>The stored markdown includes the status line, so it is re-rendered whenever any version's status changes.</summary>
+    private static void RerenderMarkdown(SqliteConnection c, SqliteTransaction tx, string id)
+    {
+        var procJson = Exec<string?>(c, tx, "SELECT Json FROM Procedures WHERE Id=$id", ("$id", id));
+        if (procJson is null) return;
+        var procedure = BridgeJson.Deserialize<Procedure>(procJson)!;
+        var rows = new List<(long Version, string Status, string ContentJson, string Markdown)>();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT Version, Status, ContentJson, Markdown FROM ProcedureVersions WHERE ProcedureId=$id";
+            cmd.Parameters.AddWithValue("$id", id);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) rows.Add((r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3)));
+        }
+        foreach (var row in rows)
+        {
+            var md = MarkdownRenderer.Render(procedure, BridgeJson.Deserialize<ProcedureContent>(row.ContentJson)!, (int)row.Version, Enum.Parse<KnowledgeStatus>(row.Status));
+            if (md != row.Markdown)
+                Exec<object>(c, tx, "UPDATE ProcedureVersions SET Markdown=$md WHERE ProcedureId=$id AND Version=$v", ("$md", md), ("$id", id), ("$v", row.Version));
+        }
+    }
+
     private static ProcedureVersion? ReadVersion(SqliteConnection c, string id, int version)
     {
         using var cmd = c.CreateCommand();
@@ -186,6 +209,7 @@ public sealed class SqliteKnowledgeRepository(BridgeDatabase db, IClock clock) :
         }
         Exec<object>(c, tx, "UPDATE ProcedureVersions SET Status=$s, ReviewedBy=$r, ReviewedUtc=$t WHERE ProcedureId=$id AND Version=$v",
             ("$s", newStatus.ToString()), ("$r", reviewer), ("$t", clock.UtcNow.ToString("O")), ("$id", id), ("$v", version));
+        RerenderMarkdown(c, tx, id);
         tx.Commit();
         return Task.FromResult(ReadVersion(c, id, version)!);
     }

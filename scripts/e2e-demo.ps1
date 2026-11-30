@@ -180,7 +180,8 @@ try {
     Step "Snapshot lists elements; password/token fields are flagged sensitive and carry no value" {
         $s = (Bridge @("snapshot")).Json.result
         $pw = $s.elements | Where-Object { $_.type -eq "password" }
-        $s.contentTrust -eq "untrusted-web-content" -and $pw.sensitive -and -not $pw.value -and ($s.elements | Where-Object { $_.name -eq "API token" }).sensitive
+        $spaced = $s.text -match "Home Form Contacts"   # adjacent links are separated, not "HomeFormContacts"
+        $s.contentTrust -eq "untrusted-web-content" -and $pw.sensitive -and -not $pw.value -and ($s.elements | Where-Object { $_.name -eq "API token" }).sensitive -and $spaced
     }
 
     Step "Screenshot returns a PNG" { $f = Join-Path $Out "form.png"; (Bridge @("screenshot", "--out", $f)).Exit -eq 0 -and (Get-Item $f).Length -gt 1000 }
@@ -282,9 +283,22 @@ try {
         Choose-Ui "ModeCombo" "ReadOnly"
         Bridge @("navigate", "$Site/readonly-probe.html", "--wait", "10") | Out-Null; Start-Sleep 2
         $blocked = (Bridge @("snapshot")).Json.result.text -match "POST status 403"
+        Start-Sleep 4  # let the network log settle (blocked entries are merged with DevTools' view)
+        $logged = @((Bridge @("network", "--filter", "autosave")).Json.result.entries | Where-Object { $_.url -like "http://127.0.0.1:*" })
         $serverSaw = (Invoke-RestMethod "$Site/api/state").autosaved
         Choose-Ui "ModeCombo" "Supervised"
-        $blocked -and -not $serverSaw
+        $blocked -and -not $serverSaw -and $logged.Count -eq 1 -and $logged[0].blocked
+    }
+
+    Step "Read Only also blocks a POST from a cross-origin frame; the log shows the frame document and the blocked POST" {
+        Choose-Ui "ModeCombo" "ReadOnly"
+        Bridge @("navigate", "$Site/frame-readonly.html", "--wait", "10") | Out-Null; Start-Sleep 5
+        $entries = @((Bridge @("network")).Json.result.entries | Where-Object { $_.url -like "http://localhost:*" })
+        $doc = @($entries | Where-Object { $_.url -like "*readonly-probe.html" -and $_.status -eq 200 })
+        $post = @($entries | Where-Object { $_.url -like "*api/autosave" })
+        $serverSaw = (Invoke-RestMethod "$Site/api/state").autosaved
+        Choose-Ui "ModeCombo" "Supervised"
+        if ($doc.Count -eq 1 -and $post.Count -eq 1 -and $post[0].blocked -and -not $serverSaw) { $true } else { "doc=$($doc.Count) post=$($post.Count) blocked=$($post[0].blocked) server='$serverSaw'"; $false }
     }
 
     Step "Operator question is answered in the app and returned to the agent" {
@@ -348,7 +362,7 @@ try {
         $p = Bridge @("knowledge-propose", "--file", "$Root\samples\knowledge\proposal-example.json")
         Select-Ui "KnowledgeTab"; First-ListItem "ProposalList"; Invoke-Ui "AcceptProposal"; Start-Sleep 1; Invoke-Ui "KnowledgeApprove"; Start-Sleep 1
         $g = Bridge @("knowledge-get", "fixture-crm.create-contact")
-        $p.Exit -eq 6 -and $g.Json.result.version.status -eq "approved"
+        $p.Exit -eq 6 -and $g.Json.result.version.status -eq "approved" -and $g.Json.result.version.markdown -match "\(approved\)"
     }
 
     Step "Unrestricted lease: needs acknowledgement, shows red banner, lets the delete run without a prompt" {

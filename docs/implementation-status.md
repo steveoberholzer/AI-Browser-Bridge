@@ -23,23 +23,23 @@ Things that weren't tested are listed as such.
 
 | Project | Passed | Failed | What it covers |
 |---|---|---|---|
-| Bridge.UnitTests | **88** | 0 | Policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions, rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
+| Bridge.UnitTests | **89** | 0 | Policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions (rendered markdown follows status), rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
 | Bridge.IntegrationTests | **43** | 0 | Real Kestrel host: public vs authenticated routes, every route rejects unauthenticated calls, bad Host, CORS preflight refused, malformed and unknown JSON, oversized body, loopback-only listener, missing scope, rate limit, pairing returns the token once, safe read, blocked then approved delete, denials, privileged script, stale generation and locator, cross-agent isolation, parallel requests serialised, audit failure 503, emergency stop over HTTP, idempotency header, screenshot, question round trip, proposals need review, recording visibility, SSE with `Last-Event-ID` replay, OpenAPI contract (every mapped route is documented) |
-| Bridge.UiTests | **26** | 0 | The real WPF window's stop shortcuts are bound. Approval card Yes/No/Chat → back to decision. Cancellation. Expiry. Typed confirmation for a critical PROD delete. Emergency stop and resume. Unrestricted can't be picked as a mode. Lease warning acknowledgement and `UNRESTRICTED` typed confirmation. Red banner and countdown. Restore Safety Gates. Lease expiry. Restart safe mode (new runtime on the same database: Supervised, unconfirmed, no leases, pairing kept). Download/permission prompt defaults to No. Org restrictions load from the documented path and fail closed. CLI argument parsing, exit codes, DPAPI token store. |
-| **Total** | **157** | **0** | |
+| Bridge.UiTests | **27** | 0 | The real WPF window's stop shortcuts are bound. Approval card Yes/No/Chat → back to decision. Cancellation. Expiry. Typed confirmation for a critical PROD delete. Emergency stop and resume. Unrestricted can't be picked as a mode. Lease warning acknowledgement and `UNRESTRICTED` typed confirmation. Red banner and countdown. Restore Safety Gates. Lease expiry. Restart safe mode (new runtime on the same database: Supervised, unconfirmed, no leases, pairing kept). Download/permission prompt defaults to No. Org restrictions load from the documented path and fail closed. Network log: blocked requests logged once, out-of-process frame documents added without duplicates. CLI argument parsing, exit codes, DPAPI token store. |
+| **Total** | **159** | **0** | |
 
 ## Live end-to-end results (`scripts/e2e-demo.ps1`)
 
 This drives the real desktop app, with real WebView2 and the real `bridge` CLI, against the local test site. It uses
 a throw-away data folder, and the operator side is driven through Windows UI Automation. Latest run on 2026-11-30:
-**31 / 31 steps passed** (`artifacts/e2e-results.json`).
+**32 / 32 steps passed** (`artifacts/e2e-results.json`).
 
 1. An unauthenticated CLI call is rejected (exit 4).
 2. Pairing: the agent requests, the operator approves the code, and the token is stored with DPAPI and never printed.
 3. Agents can observe but can't act until the operator confirms the profile.
 4. Actions require a task, and the task can be started.
 5. Low-risk navigation runs without approval in Supervised.
-6. The snapshot flags password and token fields as sensitive and carries no value for them. Screenshots return PNG.
+6. The snapshot flags password and token fields as sensitive and carries no value for them, and its text keeps adjacent links apart ("Home Form Contacts"). Screenshots return PNG.
 7. A fill waits for approval; Yes executes it in the real page.
 8. A stale element ref from the previous page is rejected (exit 8).
 9. A destructive delete pauses; No denies it, and the record survives on the server.
@@ -52,20 +52,21 @@ a throw-away data folder, and the operator side is driven through Windows UI Aut
 16. Prompt-injection text comes back as untrusted data and changes nothing (mode, approvals).
 17. A `window.open` popup becomes a managed tab.
 18. A download prompts the operator; declining saves nothing.
-19. Read Only mode: the page's POST is blocked in the browser (403), and the server never receives it.
+19. Read Only mode: the page's POST is blocked in the browser (403), the server never receives it, and the network log lists it exactly once, flagged blocked.
+19a. Read Only also blocks a POST made inside a **cross-origin frame**, and the log shows both the frame's document and the blocked POST.
 20. An operator question is answered in the app and returned to the agent.
 21. Emergency stop with Ctrl+Shift+X rejects actions; Resume returns to Supervised.
 22. **Stop keys work while the operator types inside the web page** (Ctrl+Shift+X and Pause).
 23. Teaching: steps and annotations are recorded. The password and token typed during the recording are absent from
     `bridge.db` and `audit.db`. The recorder auto-pauses on the sign-in page.
-24. Knowledge: the agent proposes, the operator accepts and approves, and the agent retrieves version 1, approved.
+24. Knowledge: the agent proposes, the operator accepts and approves, and the agent retrieves version 1, approved (its rendered markdown also says approved).
 25. An unrestricted lease needs acknowledgement, shows the red banner, and lets the delete run without a prompt.
 26. Restore Safety Gates revokes the lease, and the next delete needs approval again.
 27. The audit hash chain verifies in the UI.
 28. Close and reopen: Supervised, profile unconfirmed, no lease.
 29. A second agent pairs after the restart, retrieves the approved procedure, and can't act without the `browser:act` scope.
 
-(Steps 4 and 6 are two script steps each, giving 31 in total.)
+(Steps 4 and 6 are two script steps each, and 19a is its own step, giving 32 in total.)
 
 The definition of done (spec §16) is covered by steps 2, 7, 9, 11, 23–29, plus the UI tests for "changed proposal
 requires fresh approval" and the audit inspection in step 27.
@@ -86,30 +87,38 @@ requires fresh approval" and the audit inspection in step 27.
 | **Download prompt:** a Win32 MessageBox shown inside the WebView2 event handler (a nested modal loop) wasn't inspectable by UI Automation, and in one scripted run it ended up returning *Yes* without a deliberate click (cause not fully determined) | Replaced with a modeless WPF prompt that holds the download deferral. Enter, Esc and closing the window all decline; Allow needs a click. UI test and E2E step added. |
 | `org-restrictions.json` was looked up under a *folder* named `settings.json` | `settings\` is now a real folder. A test covers the documented path and the fail-closed behaviour. |
 | The Pause key didn't stop the agent while focus was in the web page (WebView2 forwards only accelerator keys) | Pause is registered as a hotkey while the app window is active. E2E step 22. |
+| Snapshot text ran adjacent links together ("HomeFormContacts") | Text is extracted by a walker that separates blocks, controls and spaced inline elements |
+| Procedure markdown kept the status it had at creation | Markdown is re-rendered for every version of the procedure on each status change (including predecessors that become deprecated) |
+| Side-panel tabs wrapped into two rows | Shorter headers (Activity, Approvals, Chat, Teach, Knowledge, Diagnostics) and a single-row tab strip that scrolls rather than wraps |
+| Blocked requests appeared twice in the network log | The bridge's block marker is merged into DevTools' entry; it's logged on its own only if DevTools never reports the request |
+| Requests from cross-origin (out-of-process) frames were missing from the network log | DevTools auto-attaches to frame and dedicated-worker sessions and enables Network there. Frame documents, which no DevTools session reports, are recorded from WebView2 frame navigation events. |
+| `--no-wait` still printed "Waiting for operator approval…" | It now prints the follow-up `action-status` command instead |
 
 ## Network interception coverage (measured)
 
-Probe against the test site (delayed fetch, autosave POST, Read Only, frames):
+Live probe against the test site (delayed fetch, autosave POST, Read Only, same-origin and cross-origin frames):
 
-| Traffic | Observed in `bridge network`? | Blocked by Read Only? |
+| Traffic | Listed in `bridge network`? | Blocked by Read Only? |
 |---|---|---|
-| Top-level documents, same-origin subresources, `fetch`/XHR | Yes (method, status, URL; no bodies) | Mutating methods: yes, 403 before reaching the server |
+| Top-level documents, same-origin subresources, `fetch`/XHR | Yes (method, status, URL; no bodies) | Mutating methods: yes, 403 before reaching the server (verified) |
 | Same-origin iframe document | Yes | Yes |
-| **Cross-origin (out-of-process) iframe requests** | **No**: not listed | The filter is registered for all contexts, but blocking in cross-origin frames was not verified |
-| Service/shared worker requests, WebSocket frames, beacons | Not observed (not tested) | Not verified |
-| Blocked requests | Yes, flagged `blocked`. They currently also appear a second time as a plain 403 entry from DevTools (cosmetic duplicate). | n/a |
+| Cross-origin (out-of-process) iframe document | Yes, from WebView2 frame navigation events | n/a (GET) |
+| Requests made inside a cross-origin iframe (`fetch`/XHR) | Yes, via auto-attached DevTools sessions | **Yes, verified** (E2E step 19a: the server never received it) |
+| Blocked requests | Yes, exactly once, flagged `blocked` | n/a |
+| Dedicated workers | Auto-attached the same way as frames; not tested | Not verified |
+| Service/shared workers, WebSocket frames, beacons | Not listed | Not verified |
+| Frames nested inside a cross-origin frame | Requests: auto-attach is recursive, not tested. Documents: not recorded. | Not verified |
 
-## Known gaps (not fixed)
+## Known gaps
 
-- The snapshot `text` concatenates adjacent inline links without spaces ("HomeFormContacts…"). The element list is unaffected.
-- A procedure's rendered markdown keeps the status it had when created (for example "(review)") after approval. The
-  `status` field is correct.
-- Side-panel tabs wrap into two rows at the default width (cosmetic).
-- Network: the duplicate blocked entry and the cross-origin frame gap above.
-- Agent-supplied values for **non-sensitive** fields (for example, an email typed into a username box) are kept in
-  the local action history and shown on approval cards. Sensitive-field values are never stored. See docs/security.md.
-- Tasks persist across restarts (by design: they carry history), but leases and grants don't.
-- A `--wait 0` CLI call still prints "Waiting for operator approval…" on stderr before returning.
+All of the earlier known gaps were fixed (see the table above). What remains is by design or not yet covered:
+
+- **By design:** agent-supplied values for **non-sensitive** fields (for example, an email typed into a username box)
+  are kept in the local action history and shown on approval cards, because the operator has to see what will be typed
+  and the audit needs it. Values for sensitive fields are never stored. See docs/security.md.
+- **By design:** tasks persist across restarts (they carry history); leases and grants don't.
+- Network coverage limits listed above: service workers, WebSockets, beacons, and documents of nested cross-origin frames.
+- Knowledge versions created before this fix keep their old markdown until their next status change.
 
 ## Unsupported capabilities
 

@@ -312,6 +312,66 @@ public class WindowTests
     }
 }
 
+public class NetworkLogTests
+{
+    private static System.Text.Json.JsonElement Json(string s) => System.Text.Json.JsonDocument.Parse(s).RootElement.Clone();
+
+    [Fact]
+    public void Request_blocked_in_read_only_is_logged_once_whether_or_not_devtools_reports_it()
+    {
+        Exception? error = null;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                Bridge.Browser.BrowserTab.BlockedMergeWindow = TimeSpan.FromMilliseconds(200);
+                var tab = new Bridge.Browser.BrowserTab("p", new Microsoft.Web.WebView2.Wpf.WebView2());
+
+                // 1. DevTools also reports the request: one merged entry, flagged blocked.
+                tab.OnBlockedByBridge("POST", "http://127.0.0.1:5199/api/autosave");
+                tab.OnRequestWillBeSent(Json("""{"requestId":"r1","timestamp":1.0,"type":"Fetch","request":{"method":"POST","url":"http://127.0.0.1:5199/api/autosave"}}"""));
+                tab.OnLoadingFinished(Json("""{"requestId":"r1","timestamp":1.01}"""), "net::ERR_FAILED");
+                Thread.Sleep(400);
+                var merged = Assert.Single(tab.Network.Snapshot());
+                Assert.True(merged.Blocked);
+                Assert.Equal(403, merged.Status);
+                Assert.Equal("Fetch", merged.ResourceType);
+
+                // 2. DevTools never reports it (e.g. out-of-process frame): the bridge's own entry is still written.
+                tab.OnBlockedByBridge("PUT", "http://localhost:5199/api/autosave");
+                Thread.Sleep(400);
+                var all = tab.Network.Snapshot();
+                Assert.Equal(2, all.Count);
+                Assert.True(all.Single(e => e.Method == "PUT").Blocked);
+
+                // 3. Frame documents: added when DevTools did not report them (out-of-process frame), never duplicated.
+                var start = DateTimeOffset.UtcNow;
+                tab.OnFrameDocumentLoaded("http://localhost:5199/frame-inner.html", start, 200, null);
+                tab.OnRequestWillBeSent(Json("""{"requestId":"r9","timestamp":3.0,"type":"Document","request":{"method":"GET","url":"http://127.0.0.1:5199/frame-inner.html"}}"""));
+                tab.OnLoadingFinished(Json("""{"requestId":"r9","timestamp":3.1}"""), null);
+                tab.OnFrameDocumentLoaded("http://127.0.0.1:5199/frame-inner.html", start, 200, null);
+                tab.OnFrameDocumentLoaded("about:blank", start, null, null);
+                Thread.Sleep(400);
+                Assert.Single(tab.Network.Snapshot(), e => e.Url == "http://localhost:5199/frame-inner.html" && e.Status == 200);
+                Assert.Single(tab.Network.Snapshot(), e => e.Url == "http://127.0.0.1:5199/frame-inner.html");
+                Assert.Equal(4, tab.Network.Snapshot().Count);
+
+                // 4. Ordinary requests are not marked.
+                tab.OnRequestWillBeSent(Json("""{"requestId":"r2","timestamp":2.0,"request":{"method":"GET","url":"http://127.0.0.1:5199/"}}"""));
+                tab.OnResponseReceived(Json("""{"requestId":"r2","response":{"status":200}}"""), false);
+                tab.OnLoadingFinished(Json("""{"requestId":"r2","timestamp":2.1}"""), null);
+                Assert.False(tab.Network.Snapshot().Single(e => e.Url == "http://127.0.0.1:5199/").Blocked);
+            }
+            catch (Exception ex) { error = ex; }
+            finally { Bridge.Browser.BrowserTab.BlockedMergeWindow = TimeSpan.FromSeconds(3); }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+        if (error is not null) throw new Exception("STA test failed", error);
+    }
+}
+
 public class OperatorPromptTests
 {
     [Fact]

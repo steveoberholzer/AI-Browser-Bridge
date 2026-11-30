@@ -404,6 +404,11 @@ internal sealed class Cli
         var status = b?["status"]?.GetValue<string>();
         if (status is "pendingApproval" or "awaitingOperator" or "executing" && b?["actionId"]?.GetValue<string>() is { } id)
         {
+            if (WaitSeconds() <= 0)
+            {
+                Console.Error.WriteLine($"Not waiting. Check later with: bridge action-status {id} --wait 300");
+                return Emit(c, b);
+            }
             if (status == "pendingApproval") Console.Error.WriteLine($"Waiting for operator approval of {id} in the AI Browser Bridge window...");
             return await WaitForAction(id, c, b);
         }
@@ -438,9 +443,11 @@ internal sealed class Cli
         return JsonNode.Parse(text) as JsonObject ?? throw new UsageException("Expected a JSON object.");
     }
 
+    private int WaitSeconds() => _a.Flag("no-wait") ? 0 : _a.Int("wait") ?? 120;
+
     private async Task<int> WaitForAction(string id, HttpStatusCode code, JsonNode? body)
     {
-        var waitSeconds = _a.Flag("no-wait") ? 0 : _a.Int("wait") ?? 120;
+        var waitSeconds = WaitSeconds();
         var deadline = DateTime.UtcNow.AddSeconds(waitSeconds);
         while (DateTime.UtcNow < deadline)
         {
@@ -551,7 +558,7 @@ internal sealed class Cli
         var code = b?["result"]?["code"]?.GetValue<string>();
         if (id is null) return Emit(c, b);
         Console.Error.WriteLine($"Pairing code: {code}");
-        Console.Error.WriteLine("Confirm this code in the AI Browser Bridge window (Diagnostics > Agents & pairing). Waiting...");
+        Console.Error.WriteLine("Confirm this code in the AI Browser Bridge window (Diagnostics > Agents). Waiting...");
         var deadline = DateTime.UtcNow.AddSeconds(_a.Int("wait") ?? 300);
         while (DateTime.UtcNow < deadline)
         {

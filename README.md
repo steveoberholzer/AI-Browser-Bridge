@@ -60,7 +60,7 @@ token fields. Use it for demos and tests. Never use live customer systems for au
 2. In a terminal, add `src\Bridge.AgentCli\bin\Debug\net10.0-windows` to `PATH`, then:
    ```powershell
    bridge health
-   bridge pair --name my-agent        # shows a code; approve the same code in the app (Diagnostics > Agents & pairing)
+   bridge pair --name my-agent        # shows a code; approve the same code in the app (Diagnostics > Agents)
    ```
 3. In the app, click **Confirm profile** in the bar under the toolbar. Agents can't act until you do.
 4. ```powershell
@@ -72,7 +72,7 @@ token fields. Use it for demos and tests. Never use live customer systems for au
    The delete is high risk, so an approval card appears in the app. Click **No** and the CLI exits with code 5
    (`APPROVAL_DENIED`).
 5. Try **Unrestricted…** (acknowledge the warning; the red banner appears) and **Restore Safety Gates**. Try the
-   emergency stop (`Ctrl+Shift+X`). Open **Teaching** and **Knowledge**, and see **Diagnostics > Audit** (Verify hash chain).
+   emergency stop (`Ctrl+Shift+X`). Open **Teach** and **Knowledge**, and see **Diagnostics > Audit** (Verify hash chain).
 
 ## Connecting Claude Code and Codex
 

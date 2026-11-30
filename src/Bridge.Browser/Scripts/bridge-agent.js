@@ -202,6 +202,45 @@
     return d;
   }
 
+  // Readable page text. innerText joins adjacent inline elements with no whitespace between them in the HTML
+  // ("<a>Home</a><a>Form</a>" -> "HomeForm") even when CSS spaces them visually; this walker inserts a separator at
+  // block boundaries, around controls and around elements with horizontal margin/padding. Same content rules as
+  // innerText: hidden elements, scripts and styles are skipped; form values and shadow content are not included.
+  const SKIP_TEXT_TAGS = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|IFRAME|OBJECT|EMBED|CANVAS|svg)$/i;
+  const SPACED_TAGS = /^(A|BUTTON|LABEL|INPUT|SELECT|TEXTAREA|IMG|TD|TH|LI|DT|DD)$/;
+  function readableText(root, maxChars) {
+    const out = [];
+    let length = 0, visited = 0;
+    const tail = () => out.length ? out[out.length - 1] : '\n';
+    const sep = s => { if (!/\s$/.test(tail())) out.push(s); };
+    function visit(node, visible) {
+      if (length > maxChars || visited > 40000) return;
+      if (node.nodeType === 3) {
+        if (!visible) return;
+        const t = node.nodeValue.replace(/\s+/g, ' ');
+        if (!t.trim()) { if (t) sep(' '); return; }
+        out.push(t); length += t.length;
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      visited++;
+      if (SKIP_TEXT_TAGS.test(node.tagName)) return;
+      const cs = getComputedStyle(node);
+      if (cs.display === 'none') return;
+      if (node.tagName === 'BR') { out.push('\n'); return; }
+      const ownVisible = cs.visibility !== 'hidden' && cs.visibility !== 'collapse';
+      const block = !cs.display.startsWith('inline') && cs.display !== 'contents';
+      const spaced = !block && (SPACED_TAGS.test(node.tagName) || parseFloat(cs.marginLeft) > 0 || parseFloat(cs.marginRight) > 0
+        || parseFloat(cs.paddingLeft) > 0 || parseFloat(cs.paddingRight) > 0 || cs.display === 'inline-block' || cs.display === 'inline-flex');
+      if (block) out.push('\n'); else if (spaced) sep(' ');
+      for (const child of node.childNodes) visit(child, ownVisible);
+      if (block) out.push('\n'); else if (spaced) sep(' ');
+    }
+    if (root) visit(root, true);
+    if (visited > 40000) return (root && root.innerText) || '';
+    return out.join('').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/ {2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
   function snapshot(gen, maxText) {
     setGeneration(gen);
     const elements = [];
@@ -210,7 +249,7 @@
       if (elements.length >= 1500) return;
       if (isInteractive(el) && isVisible(el)) elements.push(describe(el, ctx));
     }, frames);
-    let text = (document.body ? document.body.innerText : '') || '';
+    let text = readableText(document.body, maxText + 1);
     const truncated = text.length > maxText;
     if (truncated) text = text.slice(0, maxText);
     const limitations = [];

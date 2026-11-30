@@ -1,0 +1,6 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cross-origin frame probe - Fixture</title></head><body>
+<h1>Cross-origin frame probe</h1>
+<p>The frame below is served from a different origin (localhost vs 127.0.0.1) and POSTs to /api/autosave as soon as it loads.
+In Read Only mode the bridge should block that POST too, and the request should appear in the network log.</p>
+<iframe id="cross" title="Cross origin probe frame" src="http://localhost:5199/readonly-probe.html" width="600" height="160"></iframe>
+</body></html>
