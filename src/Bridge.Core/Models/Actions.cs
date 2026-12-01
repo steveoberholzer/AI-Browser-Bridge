@@ -65,6 +65,10 @@ public sealed record BrowserActionRequest
     public IReadOnlyList<string>? Values { get; init; }
     public string? Key { get; init; }
     public IReadOnlyList<string>? Modifiers { get; init; }
+    /// <summary>Drag: where to drop the target.</summary>
+    public ElementTarget? Destination { get; init; }
+    /// <summary>Upload: full paths of local files (checked against the allowed folders and fingerprinted).</summary>
+    public IReadOnlyList<string>? Files { get; init; }
     public double? DeltaX { get; init; }
     public double? DeltaY { get; init; }
     public WaitCondition? Wait { get; init; }
@@ -216,6 +220,10 @@ public sealed class ActionRecord
     public string? Origin { get; init; }
     public long DocumentGeneration { get; init; }
     public ElementInfo? ResolvedTarget { get; init; }
+    /// <summary>Drag: the resolved drop target.</summary>
+    public ElementInfo? ResolvedDestination { get; init; }
+    /// <summary>Upload: the files as inspected at proposal time (re-verified before dispatch).</summary>
+    public IReadOnlyList<UploadFile>? UploadManifest { get; init; }
     public RiskLevel Risk { get; set; }
     public string? PolicyReason { get; set; }
     public IReadOnlyList<string> PolicyTrail { get; set; } = [];
@@ -233,6 +241,14 @@ public sealed class ActionRecord
         or ActionState.Succeeded or ActionState.Failed or ActionState.OutcomeUnknown;
 }
 
+public sealed record UploadFile
+{
+    public required string Path { get; init; }
+    public required string Name { get; init; }
+    public long Size { get; init; }
+    public required string Sha256 { get; init; }
+}
+
 public static class ActionTypeInfo
 {
     public static bool IsPrivileged(ActionType t) => t is ActionType.ExecuteScript or ActionType.Cdp;
@@ -245,5 +261,10 @@ public static class ActionTypeInfo
         t is ActionType.Navigate or ActionType.Back or ActionType.Forward or ActionType.Reload;
 
     public static bool NeedsTarget(ActionType t) =>
-        t is ActionType.Click or ActionType.Fill or ActionType.Select or ActionType.Inspect;
+        t is ActionType.Click or ActionType.Fill or ActionType.Select or ActionType.Inspect
+            or ActionType.Hover or ActionType.DoubleClick or ActionType.RightClick or ActionType.Drag or ActionType.Upload;
+
+    /// <summary>Actions that move the real mouse over an element (the tab is brought to the front first).</summary>
+    public static bool IsPointer(ActionType t) =>
+        t is ActionType.Click or ActionType.Hover or ActionType.DoubleClick or ActionType.RightClick or ActionType.Drag or ActionType.Upload;
 }

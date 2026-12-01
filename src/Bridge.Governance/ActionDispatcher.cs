@@ -15,6 +15,8 @@ public sealed class GovernanceSettings
     public TimeSpan SubmitWaitWindow { get; set; } = TimeSpan.FromSeconds(20);
     public TimeSpan DefaultActionTimeout { get; set; } = TimeSpan.FromSeconds(30);
     public bool TypedConfirmationForCritical { get; set; } = true;
+    /// <summary>Folders an agent may upload files from.</summary>
+    public IReadOnlyList<string> UploadRoots { get; set; } = UploadFiles.DefaultRoots();
 }
 
 /// <summary>
@@ -127,15 +129,19 @@ public sealed class ActionDispatcher : IDisposable
         var needsElement = ActionTypeInfo.NeedsTarget(type) || (request.Target is not null && type is ActionType.Key or ActionType.Scroll or ActionType.Screenshot);
         if (needsElement && !_gov.EmergencyStopped && request.Target is { IsCoordinate: false })
             element = await _browser.ResolveTargetAsync(tab.TabId, request.Target, tab.DocumentGeneration, ct).ConfigureAwait(false);
+        ElementInfo? destination = null;
+        if (type == ActionType.Drag && !_gov.EmergencyStopped && request.Destination is { } dest)
+            destination = await _browser.ResolveTargetAsync(tab.TabId, dest, tab.DocumentGeneration, ct).ConfigureAwait(false);
+        var manifest = type == ActionType.Upload ? UploadFiles.Inspect(request.Files, Settings.UploadRoots) : null;
 
-        var ctx = BuildContext(agent, request, type, task, tab, element);
+        var ctx = BuildContext(agent, request, type, task, tab, element, destination);
         var decision = _policy.Evaluate(ctx);
         var now = _clock.UtcNow;
         var record = new ActionRecord
         {
             Id = Ids.New("act"), AgentId = agent.Id, AgentName = agent.Name, Request = request with { TabId = tab.TabId }, ActionHash = hash,
             CorrelationId = correlationId, ProfileId = ctx.Profile?.Id, Origin = ctx.TargetOrigin, DocumentGeneration = tab.DocumentGeneration,
-            ResolvedTarget = element, Risk = decision.Risk, PolicyReason = decision.Reason, PolicyTrail = decision.Trail, State = ActionState.Proposed,
+            ResolvedTarget = element, ResolvedDestination = destination, UploadManifest = manifest, Risk = decision.Risk, PolicyReason = decision.Reason, PolicyTrail = decision.Trail, State = ActionState.Proposed,
             CreatedUtc = now, UpdatedUtc = now,
         };
         _actions[record.Id] = record;
@@ -183,7 +189,7 @@ public sealed class ActionDispatcher : IDisposable
         return tab ?? throw new BridgeException(ErrorCodes.NotFound, tabId is null ? "No open tab." : $"Tab {tabId} not found.", 404);
     }
 
-    private PolicyContext BuildContext(AgentIdentity agent, BrowserActionRequest request, ActionType type, AgentTask? task, TabInfo? tab, ElementInfo? element)
+    private PolicyContext BuildContext(AgentIdentity agent, BrowserActionRequest request, ActionType type, AgentTask? task, TabInfo? tab, ElementInfo? element, ElementInfo? destination = null)
     {
         var targetOrigin = type == ActionType.Navigate
             ? (request.Url == "about:blank" ? "about:" : OriginUtil.GetOrigin(request.Url))
@@ -191,7 +197,7 @@ public sealed class ActionDispatcher : IDisposable
         return new PolicyContext
         {
             Agent = agent, Task = task, Action = request, Type = type, Profile = _gov.Profile, ProfileConfirmed = _gov.ProfileConfirmed, Tab = tab,
-            Element = element, TargetOrigin = targetOrigin, Mode = _gov.Mode, EmergencyStopped = _gov.EmergencyStopped,
+            Element = element, Destination = destination, TargetOrigin = targetOrigin, Mode = _gov.Mode, EmergencyStopped = _gov.EmergencyStopped,
         };
     }
 
@@ -239,7 +245,9 @@ public sealed class ActionDispatcher : IDisposable
             ActionSummary = Summarise(record),
             ActionType = record.Request.Type, SensitiveTarget = record.ResolvedTarget?.Sensitive == true,
             CurrentValue = record.ResolvedTarget?.Sensitive == true ? Redactor.Mask : Redactor.RedactText(record.ResolvedTarget?.CurrentValue),
-            ProposedValue = record.ResolvedTarget?.Sensitive == true && record.Request.Value is not null ? Redactor.Mask : Redactor.RedactText(record.Request.Value ?? (record.Request.Values is null ? null : string.Join(", ", record.Request.Values))),
+            ProposedValue = record.UploadManifest is { } up ? UploadFiles.Describe(up)
+                : record.ResolvedDestination is { } dropOn ? $"Drop on {dropOn.Role ?? dropOn.Tag} \"{Redactor.Truncate(dropOn.Name, 80)}\""
+                : record.ResolvedTarget?.Sensitive == true && record.Request.Value is not null ? Redactor.Mask : Redactor.RedactText(record.Request.Value ?? (record.Request.Values is null ? null : string.Join(", ", record.Request.Values))),
             Rationale = Redactor.RedactText(record.Request.Intent), Risk = decision.Risk, RiskReason = decision.Reason,
             Impact = ImpactFor(record, decision),
             Reversibility = "Unknown. The bridge has no rollback information for this action and cannot undo it.",
@@ -260,6 +268,9 @@ public sealed class ActionDispatcher : IDisposable
         ActionType.Navigate => $"Loads {Redactor.RedactUrl(r.Request.Url)}. Navigation can trigger server-side actions.",
         ActionType.Click => $"Activates {r.ResolvedTarget?.Role ?? r.ResolvedTarget?.Tag} '{Redactor.Truncate(r.ResolvedTarget?.Name, 80)}'. {d.Reason}.",
         ActionType.Key => $"Sends key {r.Request.Key} to the page.",
+        ActionType.Upload => $"Sends {r.UploadManifest?.Count} local file(s) to the site: {UploadFiles.Describe(r.UploadManifest ?? [])}. Once uploaded, the site has a copy.",
+        ActionType.Drag => $"Drags {r.ResolvedTarget?.Role ?? r.ResolvedTarget?.Tag} '{Redactor.Truncate(r.ResolvedTarget?.Name, 60)}' onto '{Redactor.Truncate(r.ResolvedDestination?.Name, 60)}'. {d.Reason}.",
+        ActionType.DoubleClick => $"Double-clicks {r.ResolvedTarget?.Role ?? r.ResolvedTarget?.Tag} '{Redactor.Truncate(r.ResolvedTarget?.Name, 80)}'. {d.Reason}.",
         _ => d.Reason,
     };
 
@@ -268,7 +279,9 @@ public sealed class ActionDispatcher : IDisposable
         if (!_actions.TryGetValue(e.Approval.ActionId, out var record)) return;
         Update(record, ActionState.Approved);
         PolicyRule? pageGrant = null;
-        if (e.Options.Scope is ApprovalGrantScope.Batch or ApprovalGrantScope.Task)
+        // Uploads and drags are never widened: a later upload (other files) or drag (other drop target) asks again.
+        if (record.Request.Type is ActionType.Upload or ActionType.Drag) { }
+        else if (e.Options.Scope is ApprovalGrantScope.Batch or ApprovalGrantScope.Task)
             AddBoundedGrant(record, e.Approval, e.Options);
         else if (e.Options.Scope == ApprovalGrantScope.Page)
             pageGrant = AddPageGrant(record, e.Approval, e.Options);
@@ -313,7 +326,7 @@ public sealed class ActionDispatcher : IDisposable
             var tab = _browser.GetTab(a.Binding.TabId);
             if (agent is null || tab is null || tab.DocumentGeneration != a.Binding.DocumentGeneration) continue;
             var task = rec.Request.TaskId is null ? null : _tasks.Get(rec.Request.TaskId);
-            var ctx = BuildContext(agent, rec.Request, rec.Request.Type!.Value, task, tab, rec.ResolvedTarget);
+            var ctx = BuildContext(agent, rec.Request, rec.Request.Type!.Value, task, tab, rec.ResolvedTarget, rec.ResolvedDestination);
             if (!RuleSet.Matches(rule, ctx) || rec.Risk > rule.MaxRisk) continue;
             _approvals.Approve(a.Id, source.DecidedBy ?? "operator", new ApprovalDecisionOptions());
             _ = _audit.WriteAsync("approval", "approval.covered", agentId: rec.AgentId, operatorIdentity: source.DecidedBy, actionId: rec.Id, approvalRef: a.Id,
@@ -422,7 +435,7 @@ public sealed class ActionDispatcher : IDisposable
                     $"The page changed (generation {record.DocumentGeneration} → {tab.DocumentGeneration}) before dispatch. Nothing was executed; take a fresh snapshot.");
                 return;
             }
-            var ctx = BuildContext(agent, record.Request, type, task, tab, record.ResolvedTarget);
+            var ctx = BuildContext(agent, record.Request, type, task, tab, record.ResolvedTarget, record.ResolvedDestination);
             var decision = _policy.Evaluate(ctx);
             if (approval is not null)
             {
@@ -466,6 +479,13 @@ public sealed class ActionDispatcher : IDisposable
                 return;
             }
             catch (AuditUnavailableException) { }
+
+            // An upload sends exactly the files that were proposed (and approved): refuse if any changed since.
+            if (record.UploadManifest is { } files && UploadFiles.Verify(files) is { } changed)
+            {
+                Finish(record, ActionState.Failed, ErrorCodes.ApprovalInvalidated, changed);
+                return;
+            }
 
             // Dispatch gate: emergency stop and dispatch are mutually exclusive at this point.
             CancellationTokenSource cts;
@@ -737,6 +757,11 @@ public sealed class ActionDispatcher : IDisposable
             ActionType.Select => $"Select \"{value ?? string.Join(", ", req.Values ?? [])}\" in {DescribeTarget(r)}",
             ActionType.Click => $"Click {DescribeTarget(r)}",
             ActionType.Navigate => $"Navigate to {Redactor.RedactUrl(req.Url)}",
+            ActionType.Hover => $"Hover over {DescribeTarget(r)}",
+            ActionType.DoubleClick => $"Double-click {DescribeTarget(r)}",
+            ActionType.RightClick => $"Right-click {DescribeTarget(r)}",
+            ActionType.Drag => $"Drag {DescribeTarget(r)} onto {(r.ResolvedDestination is { } dd ? $"{dd.Role ?? dd.Tag} \"{Redactor.Truncate(dd.Name, 80)}\" [{dd.Ref}]" : req.Destination?.ToString())}",
+            ActionType.Upload => $"Upload {UploadFiles.Describe(r.UploadManifest ?? [])} via {DescribeTarget(r)}",
             ActionType.Close => $"Close the tab ({req.TabId}{(string.IsNullOrEmpty(r.Origin) ? "" : ", " + r.Origin)})",
             _ => $"{req.Type} {DescribeTarget(r)}",
         };

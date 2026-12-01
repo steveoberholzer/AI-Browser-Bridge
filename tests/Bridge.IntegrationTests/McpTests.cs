@@ -145,6 +145,22 @@ public sealed class McpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Pointer_tools_are_listed_and_upload_needs_full_paths()
+    {
+        var names = ((JsonArray)(await _c.Request("tools/list"))["result"]!["tools"]!).Select(t => t!["name"]!.GetValue<string>()).ToList();
+        foreach (var expected in new[] { "hover", "double_click", "right_click", "drag", "upload", "close_tab" }) Assert.Contains(expected, names);
+        Assert.False(IsError(await _c.Call("task_start", new JsonObject { ["goal"] = "pointer" })));
+        Assert.True(IsError(await _c.Call("upload", new JsonObject { ["tab"] = "tab-1", ["target"] = new JsonObject { ["name"] = "Attach files" }, ["files"] = new JsonArray("report.pdf") })));
+        Assert.True(IsError(await _c.Call("drag", new JsonObject { ["tab"] = "tab-1", ["target"] = new JsonObject { ["name"] = "Task A" } }))); // "to" is required
+        var drag = Body(await _c.Call("drag", new JsonObject
+        {
+            ["tab"] = "tab-1", ["target"] = new JsonObject { ["name"] = "Task A" }, ["to"] = new JsonObject { ["role"] = "region", ["name"] = "Done column" }, ["waitSeconds"] = 1,
+        }));
+        Assert.Equal("pendingApproval", drag["status"]!.GetValue<string>()); // medium risk: the operator decides
+        Assert.Empty(_f.T.Browser.Executed);
+    }
+
+    [Fact]
     public async Task Actions_go_through_policy_and_wait_for_the_operator()
     {
         Assert.False(IsError(await _c.Call("status")));

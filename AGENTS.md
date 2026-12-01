@@ -44,11 +44,18 @@ in a sandbox (Codex), see "Permissions for the agent host" below before pairing.
    you actually observed, with URLs and times.
 8. **Sensitive input:** use `--value-stdin` for anything secret. Never ask the operator for passwords or MFA codes;
    the operator signs in manually. If the embedded browser can't sign in, report it; don't try to work around it.
-9. **Tidy up your tabs.** `bridge tabs` shows `openedBy` for each tab: `agent` (you opened it with `new-tab`), `page`
+9. **Pointer actions:** `bridge hover`, `dblclick`, `rightclick`, `drag <target> --to-...` and
+   `upload <target> --file <path>` (MCP: `hover`, `double_click`, `right_click`, `drag`, `upload`). Hover opens
+   hover-only menus. For a drag, both the item and the drop target must be visible at once. Drop targets are often not
+   interactive, so target them by `--to-role`/`--to-name` (for example `region` "Done column") or `--to-text`.
+   **Uploads always need the operator's approval.** Files must be full paths in Documents, Desktop, Downloads or the
+   bridge's `uploads` folder, and target the page's upload button or file field. Never try to upload anything the
+   operator didn't ask you to.
+10. **Tidy up your tabs.** `bridge tabs` shows `openedBy` for each tab: `agent` (you opened it with `new-tab`), `page`
    (a popup or a link that opened a new tab) or `operator`. Close the ones you no longer need with
    `bridge close-tab --tab <id>` (MCP: `close_tab`). Agent- and page-opened tabs close without approval in Supervised
    mode. Closing the operator's own tab needs approval, so ask first, or leave it. The last open tab stays open.
-10. There is **no** API for you to approve actions, answer your own questions, change the mode, grant or extend
+11. There is **no** API for you to approve actions, answer your own questions, change the mode, grant or extend
    leases, or edit policies. Don't ask the operator to paste tokens or run commands that would do so.
 
 ### Exit codes

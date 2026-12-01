@@ -105,7 +105,12 @@
           "inspect",
           "executeScript",
           "cdp",
-          "close"
+          "close",
+          "hover",
+          "doubleClick",
+          "rightClick",
+          "drag",
+          "upload"
         ]
       },
       "ElementTarget": {
@@ -217,6 +222,18 @@
                 "Shift"
               ]
             }
+          },
+          "destination": {
+            "$ref": "#/components/schemas/ElementTarget",
+            "description": "drag only: the element to drop the target on (not coordinates)."
+          },
+          "files": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string"
+            },
+            "description": "upload only: full local paths. Files must be in Documents, Desktop, Downloads or the bridge's uploads folder, not hidden or linked, at most 50 MB each. Always needs operator approval."
           },
           "deltaX": {
             "type": "number"

@@ -482,6 +482,10 @@ public class CliTests
     [InlineData(HttpStatusCode.GatewayTimeout, "failed", "TIMEOUT", Program.Exit.Timeout)]
     [InlineData(HttpStatusCode.UnprocessableEntity, "failed", "SCRIPT_ERROR", Program.Exit.Failed)]
     [InlineData(HttpStatusCode.OK, "cancelled", "CANCELLED", Program.Exit.Cancelled)]
+    [InlineData(HttpStatusCode.OK, "failed", "ELEMENT_NOT_INTERACTABLE", Program.Exit.Failed)] // polled result of a failed action
+    [InlineData(HttpStatusCode.OK, "failed", "APPROVAL_INVALIDATED", Program.Exit.Failed)]
+    [InlineData(HttpStatusCode.OK, "failed", "STALE_ELEMENT", Program.Exit.Stale)]
+    [InlineData(HttpStatusCode.OK, "failed", "TIMEOUT", Program.Exit.Timeout)]
     public void Exit_codes_reflect_envelope_status(HttpStatusCode code, string status, string? error, int expected)
     {
         var body = new JsonObject { ["status"] = status };

@@ -202,6 +202,7 @@ public static class ActionHasher
             r.TaskId, r.TabId, Type = r.Type?.ToString(), Target = r.Target?.ToString(), r.Url, r.Value,
             Values = r.Values is null ? null : string.Join("\u001f", r.Values), r.Key,
             Modifiers = r.Modifiers is null ? null : string.Join(",", r.Modifiers), r.DeltaX, r.DeltaY,
+            Destination = r.Destination?.ToString(), Files = r.Files is null ? null : string.Join("\u001f", r.Files),
             Wait = r.Wait is null ? null : JsonSerializer.Serialize(r.Wait, BridgeJson.Options),
             r.Script, r.CdpMethod, CdpParams = r.CdpParams?.GetRawText(), r.ExpectedDocumentGeneration
         };
@@ -281,6 +282,8 @@ public static class BridgePaths
     public static string Secrets => Path.Combine(DataRoot, "secrets");
     /// <summary>Session reports written from the Activity tab.</summary>
     public static string Reports => Path.Combine(DataRoot, "reports");
+    /// <summary>A folder files can always be uploaded from (besides Documents, Desktop and Downloads).</summary>
+    public static string Uploads => Path.Combine(DataRoot, "uploads");
 }
 
 public sealed record DiscoveryInfo(int Port, int ProcessId, string Version, DateTimeOffset StartedUtc, string BaseUrl);

@@ -1,0 +1,67 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Interactions - Fixture</title>
+<style>
+body{font-family:Segoe UI,system-ui,sans-serif;margin:2rem;max-width:900px;color:#1b1b1f}
+.card{border:1px solid #ccc;border-radius:6px;padding:1rem;margin:1rem 0}
+.menu{position:relative;display:inline-block}
+.menu .items{display:none;position:absolute;top:100%;left:0;background:#fff;border:1px solid #999;padding:.4rem;min-width:180px}
+.menu:hover .items,.menu.open .items{display:block}
+.row{padding:.5rem;border:1px solid #bbb;margin:.3rem 0;cursor:default;user-select:none}
+#ctxmenu{display:none;position:fixed;background:#fff;border:1px solid #999;padding:.3rem}
+.col{display:inline-block;vertical-align:top;width:200px;min-height:120px;border:2px dashed #999;margin-right:1rem;padding:.4rem}
+.card-item{padding:.4rem;background:#eef;border:1px solid #99c;margin:.3rem 0;cursor:grab}
+.handle{display:inline-block;padding:.4rem;background:#efe;border:1px solid #9c9;cursor:grab}
+#status{font-weight:600;margin-top:1rem}
+</style></head><body>
+<nav><a href="/">Home</a></nav>
+<h1>Pointer interactions</h1>
+
+<div class="card"><h2>Hover menu</h2>
+  <div class="menu" id="acct"><button type="button" aria-haspopup="true">Account menu</button>
+    <div class="items" role="menu"><a role="menuitem" href="#settings">Profile settings</a></div></div>
+</div>
+
+<div class="card"><h2>Double-click and right-click</h2>
+  <div class="row" role="button" tabindex="0" id="row1" aria-label="Quarterly report row">Quarterly report</div>
+  <div id="ctxmenu" role="menu"><button type="button" role="menuitem">Copy link</button></div>
+</div>
+
+<div class="card"><h2>Drag and drop</h2>
+  <div class="col" id="todo" aria-label="To do column" role="region"><div class="card-item" draggable="true" id="taskA" role="listitem" aria-label="Task A">Task A</div><div class="card-item" draggable="true" id="taskB" role="listitem" aria-label="Task B">Task B</div></div>
+  <div class="col" id="done" aria-label="Done column" role="region"></div>
+  <p>Mouse-based slider (no HTML5 drag): <span class="handle" id="knob" role="slider" aria-label="Volume knob" aria-valuenow="0">0</span>
+     <span id="track" role="region" aria-label="Volume end" style="display:inline-block;margin-left:200px;padding:.4rem;border:1px dashed #999">max</span></p>
+</div>
+
+<div class="card"><h2>Upload</h2>
+  <label for="attach">Attachment</label><input type="file" id="attach" multiple>
+  <button type="button" id="pick">Choose documents</button><input type="file" id="hiddenPick" style="display:none">
+  <ul id="files"></ul>
+</div>
+
+<div id="status" role="status">Ready</div>
+<script>
+const status = t => { document.getElementById('status').textContent = t; };
+document.getElementById('acct').addEventListener('mouseenter', () => status('Hovered: Account menu'));
+const row = document.getElementById('row1');
+row.addEventListener('dblclick', () => status('Double-clicked: Quarterly report'));
+row.addEventListener('contextmenu', e => { e.preventDefault(); const m = document.getElementById('ctxmenu'); m.style.display = 'block'; m.style.left = e.clientX + 'px'; m.style.top = e.clientY + 'px'; status('Context menu: Quarterly report'); });
+document.addEventListener('click', e => { if (!e.target.closest('#ctxmenu')) document.getElementById('ctxmenu').style.display = 'none'; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.getElementById('ctxmenu').style.display = 'none'; });
+document.querySelectorAll('.card-item').forEach(el => el.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', el.id); }));
+const done = document.getElementById('done');
+done.addEventListener('dragover', e => e.preventDefault());
+done.addEventListener('drop', e => { e.preventDefault(); const id = e.dataTransfer.getData('text/plain'); const el = document.getElementById(id); if (el) { done.appendChild(el); status('Dropped: ' + el.textContent + ' in Done'); } });
+// mouse-event drag (like many JS libraries)
+const knob = document.getElementById('knob'); let dragging = false, startX = 0;
+knob.addEventListener('mousedown', e => { dragging = true; startX = e.clientX; e.preventDefault(); });
+document.addEventListener('mouseup', e => { if (!dragging) return; dragging = false; const moved = Math.round(e.clientX - startX); knob.textContent = moved > 100 ? 'max' : String(moved); knob.setAttribute('aria-valuenow', knob.textContent); status('Knob moved: ' + knob.textContent); });
+function list(input) {
+  const ul = document.getElementById('files'); ul.innerHTML = '';
+  Promise.all([...input.files].map(f => f.text().then(t => { const li = document.createElement('li'); li.textContent = f.name + ' (' + f.size + ' bytes): ' + t.slice(0, 40).trim(); ul.appendChild(li); return f.name; })))
+    .then(names => status('Uploaded: ' + names.join(', ')));
+}
+document.getElementById('attach').addEventListener('change', e => list(e.target));
+document.getElementById('hiddenPick').addEventListener('change', e => list(e.target));
+document.getElementById('pick').addEventListener('click', () => document.getElementById('hiddenPick').click());
+</script>
+</body></html>

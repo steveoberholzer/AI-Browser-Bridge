@@ -26,7 +26,10 @@ public static partial class ActionValidator
         {
             ActionType.Navigate => new[] { "url" },
             ActionType.Back or ActionType.Forward or ActionType.Reload or ActionType.Close => [],
-            ActionType.Click => ["target", "modifiers"],
+            ActionType.Click or ActionType.DoubleClick or ActionType.RightClick => ["target", "modifiers"],
+            ActionType.Hover => ["target"],
+            ActionType.Drag => ["target", "destination"],
+            ActionType.Upload => ["target", "files"],
             ActionType.Fill => ["target", "value"],
             ActionType.Select => ["target", "value", "values"],
             ActionType.Key => ["key", "modifiers", "target"],
@@ -42,6 +45,7 @@ public static partial class ActionValidator
         {
             ["url"] = r.Url is not null, ["target"] = r.Target is not null, ["value"] = r.Value is not null, ["values"] = r.Values is not null,
             ["key"] = r.Key is not null, ["modifiers"] = r.Modifiers is not null, ["deltaX"] = r.DeltaX is not null, ["deltaY"] = r.DeltaY is not null,
+            ["destination"] = r.Destination is not null, ["files"] = r.Files is not null,
             ["wait"] = r.Wait is not null, ["script"] = r.Script is not null, ["cdpMethod"] = r.CdpMethod is not null, ["cdpParams"] = r.CdpParams is not null,
         };
         var unexpected = present.Where(kv => kv.Value && !allowed.Contains(kv.Key)).Select(kv => kv.Key).ToList();
@@ -60,7 +64,22 @@ public static partial class ActionValidator
                 break;
             case ActionType.Click:
             case ActionType.Inspect:
+            case ActionType.DoubleClick:
+            case ActionType.RightClick:
+            case ActionType.Hover:
                 RequireTarget(r);
+                break;
+            case ActionType.Drag:
+                RequireTarget(r);
+                if (r.Target!.IsCoordinate) Fail("drag needs an element target (a ref, role+name, label...), not coordinates.");
+                if (r.Destination is null || r.Destination.IsEmpty || r.Destination.IsCoordinate) Fail("'destination' (the element to drop on) is required for drag, and can't be coordinates.");
+                break;
+            case ActionType.Upload:
+                RequireTarget(r);
+                if (r.Target!.IsCoordinate) Fail("upload needs an element target (the upload button or file field), not coordinates.");
+                if (r.Files is null || r.Files.Count == 0) Fail("'files' is required for upload.");
+                if (r.Files!.Count > UploadFiles.MaxFiles) Fail($"At most {UploadFiles.MaxFiles} files per upload.");
+                if (r.Files.Any(f => string.IsNullOrWhiteSpace(f) || f.Length > 1024)) Fail("Each file must be a path of at most 1024 characters.");
                 break;
             case ActionType.Fill:
                 RequireTarget(r);

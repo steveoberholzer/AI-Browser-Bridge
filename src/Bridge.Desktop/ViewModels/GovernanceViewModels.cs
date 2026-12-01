@@ -207,7 +207,8 @@ public sealed partial class ApprovalItemViewModel : ObservableObject
     public string Uncertainty => Request.Uncertainty;
     public bool RequiresTypedConfirmation => Request.RequireTypedConfirmation;
     public string TypedConfirmationPrompt => $"Critical action. Type {Request.TypedConfirmationText} to confirm. Resource: {Request.TargetDescription}";
-    public bool CanWiden => Request.Risk < RiskLevel.Unknown;
+    // Uploads and drags are never widened (the dispatcher ignores grants for them), so the card doesn't offer it.
+    public bool CanWiden => Request.Risk < RiskLevel.Unknown && Request.ActionType is not (ActionType.Upload or ActionType.Drag);
     /// <summary>Fill/select on a non-sensitive field: the operator may allow all form fields on this page for 10 minutes.</summary>
     public bool CanAllowPage => Request.ActionType is { } t && ActionDispatcher.CanGrantPage(t, Request.Risk, Request.SensitiveTarget);
 

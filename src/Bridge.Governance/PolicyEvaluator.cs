@@ -109,11 +109,11 @@ public sealed class PolicyEvaluator(RuleSet rules, LeaseService leases) : IPolic
         {
             case OperatingMode.ReadOnly:
                 if (risk == RiskLevel.Safe) return AllowByMode();
-                if (risk == RiskLevel.Low && (ActionTypeInfo.IsNavigation(ctx.Type) || ctx.Type == ActionType.Close)) return AllowByMode();
+                if (risk == RiskLevel.Low && (ActionTypeInfo.IsNavigation(ctx.Type) || ctx.Type is ActionType.Close or ActionType.Hover)) return AllowByMode();
                 return Deny(ErrorCodes.ModeDenied, $"Read Only mode permits observation and safe navigation only ({riskReason}).", risk);
             case OperatingMode.Trusted:
                 if (risk <= RiskLevel.Low) return AllowByMode();
-                if (risk == RiskLevel.Medium && ctx.Type is ActionType.Fill or ActionType.Select or ActionType.Navigate or ActionType.Key or ActionType.Click)
+                if (risk == RiskLevel.Medium && ctx.Type is ActionType.Fill or ActionType.Select or ActionType.Navigate or ActionType.Key or ActionType.Click or ActionType.DoubleClick)
                     return AllowByMode();
                 return Approval(riskReason);
             default: // Supervised (and any unexpected value)
@@ -154,6 +154,9 @@ public static partial class RiskClassifier
 
     [GeneratedRegex(@"(delete|remove|destroy|drop|purge|logout|signout|sign-out|unsubscribe|cancel|approve|reject|action=|/do/|execute|reset)", RegexOptions.IgnoreCase)]
     private static partial Regex ActionLikeUrl();
+
+    [GeneratedRegex(@"\b(trash|bin|recycle|archive|discard|delete|remove)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex DropBin();
 
     [GeneratedRegex(@"^(Tab|Escape|Esc|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown|Home|End|Shift|Control|Alt)$", RegexOptions.IgnoreCase)]
     private static partial Regex NavigationKey();
@@ -197,6 +200,22 @@ public static partial class RiskClassifier
                 return (RiskLevel.Low, "history navigation");
             case ActionType.Reload:
                 return (RiskLevel.Low, "reload (may re-run page logic)");
+            case ActionType.Hover:
+                return el is null ? (RiskLevel.Unknown, "target not resolved") : (RiskLevel.Low, "hover (moves the mouse over it; may open a menu or tooltip)");
+            case ActionType.RightClick:
+                return el is null ? (RiskLevel.Unknown, "target not resolved") : (RiskLevel.Low, "right-click (opens a context menu; choosing an item is a separate click)");
+            case ActionType.Upload:
+            {
+                var n = ctx.Action.Files?.Count ?? 0;
+                return (RiskLevel.High, $"uploads {n} local file{(n == 1 ? "" : "s")} to the site");
+            }
+            case ActionType.Drag:
+            {
+                if (el is null || ctx.Destination is null) return (RiskLevel.Unknown, "drag source or drop target not resolved");
+                var dest = ctx.Destination.Name ?? "";
+                if (Destructive().IsMatch(dest) || DropBin().IsMatch(dest)) return (RiskLevel.High, $"drops onto '{Redactor.Truncate(dest, 40)}'");
+                return (RiskLevel.Medium, $"drag '{Redactor.Truncate(el.Name, 30)}' onto '{Redactor.Truncate(dest, 30)}' (moves or reorders content)");
+            }
             case ActionType.Close:
                 return ctx.Tab?.OpenedBy is TabOpeners.Agent or TabOpeners.Page
                     ? (RiskLevel.Low, $"closing a tab opened by {(ctx.Tab.OpenedBy == TabOpeners.Agent ? "an agent" : "the page")} (anything unsaved in it is lost)")
@@ -213,7 +232,7 @@ public static partial class RiskClassifier
                 if (!hasModifier && NavigationKey().IsMatch(key)) return (RiskLevel.Low, "navigation key");
                 return (RiskLevel.Medium, $"key '{key}' may submit or edit content");
             }
-            case ActionType.Click:
+            case ActionType.Click or ActionType.DoubleClick:
             {
                 if (el is null) return ctx.Action.Target?.IsCoordinate == true ? (RiskLevel.Unknown, "coordinate click: target unknown") : (RiskLevel.Unknown, "target not resolved");
                 var name = el.Name ?? "";

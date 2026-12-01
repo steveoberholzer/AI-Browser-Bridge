@@ -100,6 +100,11 @@ action runs if it can't be audited) · `OUTCOME_UNKNOWN` · `INVALID_HOST` · `I
 |---|---|---|
 | `navigate` | `url` | Low (same or allowed origin); Medium (other origin when the profile lists none); **High** if the URL looks like an action (`delete`, `remove`, `logout`, `approve`, `action=`, `/do/`, …); Prohibited for non-http(s) schemes |
 | `back`, `forward`, `reload` | | Low |
+| `hover` | `target` | Low (allowed in Read Only) |
+| `doubleClick` | `target`, `modifiers` | As for `click` on the same element |
+| `rightClick` | `target`, `modifiers` | Low (opens a context menu; choosing an item is a separate click) |
+| `drag` | `target`, `destination` (element targets, not coordinates) | Medium; High when the drop target's name looks destructive (trash, bin, delete, remove, archive, discard). Both elements must be visible together and in the top-level page. Never covered by batch/task grants. |
+| `upload` | `target` (the upload button or file field), `files` (1–10 full local paths) | **High, always.** Files must be in Documents, Desktop, Downloads or `<data>\uploads`; not in a dot folder, not hidden or system, not a link or junction, at most 50 MB each (`OUT_OF_SCOPE`, `NOT_FOUND` or `INVALID_REQUEST` otherwise). Each file's SHA-256 is recorded when proposed, and the upload fails with `APPROVAL_INVALIDATED` if a file changed before dispatch. Never covered by batch/task grants. The target is clicked with Chromium's file chooser intercepted, so no native dialog appears. |
 | `close` | (the tab is `tabId`, required in practice: the CLI and MCP refuse to guess) | Low when an agent or the page opened the tab (`openedBy` is `agent` or `page`); Medium when the operator opened it (approval in Supervised, denied in Read Only). The last open tab is never closed (`INVALID_REQUEST`). |
 | `click` | `target` | High: destructive names (delete, remove, purge, reset, disable, archive, …) and high-impact names (deploy, publish, grant, pay, approve, send, submit, restart, …), and links whose URL looks like an action. Medium: mutating names (save, create, update, apply, …), submit buttons, toggles, cross-origin links. Low: ordinary same-origin links and navigational controls. **Unknown**: unrecognised controls, `javascript:` links, coordinate clicks. |
 | `fill` | `target`, `value` | Medium; High for password/secret fields (the value is never stored) |

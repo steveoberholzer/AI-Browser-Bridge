@@ -744,7 +744,7 @@ public sealed class WebViewBrowserController : IBrowserController
         if (needsSameDocument && tab.Generation != expectedGeneration)
             return ActionExecutionResult.Fail(ErrorCodes.StaleState, $"Document generation changed ({expectedGeneration} → {tab.Generation}) before dispatch; nothing was executed.");
         var core = tab.Core ?? throw new BridgeException(ErrorCodes.BrowserUnavailable, "Tab is not initialised.", 503);
-        if (action.Type is ActionType.Click or ActionType.Fill or ActionType.Select or ActionType.Key or ActionType.Scroll && ActiveTab != tab)
+        if ((ActionTypeInfo.IsPointer(action.Type!.Value) || action.Type is ActionType.Fill or ActionType.Select or ActionType.Key or ActionType.Scroll) && ActiveTab != tab)
         {
             // Hidden WebView2 views do not receive synthesized input, and the operator should see where the agent acts.
             Activate(tab);
@@ -773,6 +773,16 @@ public sealed class WebViewBrowserController : IBrowserController
                 return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { closedTabId = tab.TabId, activeTabId = ActiveTab?.TabId }));
             case ActionType.Click:
                 return await Click(tab, action, resolved, gen, ct);
+            case ActionType.DoubleClick:
+                return await Click(tab, action, resolved, gen, ct, clicks: 2);
+            case ActionType.RightClick:
+                return await Click(tab, action, resolved, gen, ct, button: "right");
+            case ActionType.Hover:
+                return await Hover(tab, action, resolved!, gen, ct);
+            case ActionType.Drag:
+                return await Drag(tab, action, resolved!, gen, ct);
+            case ActionType.Upload:
+                return await Upload(tab, action, resolved!, gen, ct);
             case ActionType.Fill:
                 return await Fill(tab, action, resolved!, gen, ct);
             case ActionType.Select:
@@ -842,44 +852,50 @@ public sealed class WebViewBrowserController : IBrowserController
         return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { httpStatus = e.HttpStatusCode }), tab.Info);
     }
 
-    private async Task<ActionExecutionResult> Click(BrowserTab tab, BrowserActionRequest action, ElementInfo? resolved, long gen, CancellationToken ct)
+    /// <summary>Viewport point at the centre of the element (scrolled into view; refused if something covers it).</summary>
+    private async Task<(double X, double Y, string? Error)> PointFor(BrowserTab tab, BrowserActionRequest action, ElementInfo? resolved, long gen, CancellationToken ct, string verb = "clicked")
     {
-        var core = tab.Core!;
-        double x, y;
         if (resolved is null)
         {
-            if (action.Target?.IsCoordinate != true) return ActionExecutionResult.Fail(ErrorCodes.ElementNotFound, "No target resolved.");
-            x = action.Target.X!.Value; y = action.Target.Y!.Value; // last resort: coordinates
+            if (action.Target?.IsCoordinate != true) return (0, 0, "No target resolved.");
+            return (action.Target.X!.Value, action.Target.Y!.Value, null); // last resort: coordinates
         }
-        else
+        if (FrameSnapshots.TryParseRef(resolved.Ref, out var frameId, out var inner))
         {
-            if (FrameSnapshots.TryParseRef(resolved.Ref, out var frameId, out var inner))
-            {
-                var point = await FramePoint(tab, RequireFrame(tab, frameId), inner, gen, ct);
-                if (point.Error is not null) return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable, point.Error);
-                (x, y) = (point.X, point.Y);
-            }
-            else
-            {
-                var prep = await Agent(tab, $"prepareClick({J(resolved.Ref)}, {gen})");
-                if (prep.GetProperty("obscured").GetBoolean())
-                    return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable, $"Element is covered by {prep.GetProperty("obscuredBy").GetString()}; nothing was clicked.");
-                x = prep.GetProperty("x").GetDouble(); y = prep.GetProperty("y").GetDouble();
-            }
+            var point = await FramePoint(tab, RequireFrame(tab, frameId), inner, gen, ct);
+            return (point.X, point.Y, point.Error);
         }
+        var prep = await Agent(tab, $"prepareClick({J(resolved.Ref)}, {gen})");
+        if (prep.GetProperty("obscured").GetBoolean())
+            return (0, 0, $"Element is covered by {prep.GetProperty("obscuredBy").GetString()}; nothing was {verb}.");
+        return (prep.GetProperty("x").GetDouble(), prep.GetProperty("y").GetDouble(), null);
+    }
+
+    private static Task Mouse(CoreWebView2 core, string type, double x, double y, int mods, string button = "none", int clickCount = 0, int buttons = 0) =>
+        core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", J(new { type, x, y, modifiers = mods, button, clickCount, buttons }));
+
+    private async Task<ActionExecutionResult> Click(BrowserTab tab, BrowserActionRequest action, ElementInfo? resolved, long gen, CancellationToken ct, int clicks = 1, string button = "left")
+    {
+        var core = tab.Core!;
+        var (x, y, error) = await PointFor(tab, action, resolved, gen, ct);
+        if (error is not null) return ActionExecutionResult.Fail(resolved is null ? ErrorCodes.ElementNotFound : ErrorCodes.ElementNotInteractable, error);
         var genBefore = tab.Generation;
         var nav = tab.ExpectNavigation();
         var mods = Modifiers(action.Modifiers);
+        var held = button == "right" ? 2 : 1;
         try
         {
-            await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", J(new { type = "mouseMoved", x, y, modifiers = mods }));
-            await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", J(new { type = "mousePressed", x, y, button = "left", clickCount = 1, modifiers = mods }));
-            await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", J(new { type = "mouseReleased", x, y, button = "left", clickCount = 1, modifiers = mods }));
+            await Mouse(core, "mouseMoved", x, y, mods);
+            for (var n = 1; n <= clicks; n++)
+            {
+                await Mouse(core, "mousePressed", x, y, mods, button, n, held);
+                await Mouse(core, "mouseReleased", x, y, mods, button, n);
+            }
         }
         catch (Exception ex)
         {
             _log.LogWarning(ex, "CDP click failed; falling back to DOM click");
-            if (resolved is null) return ActionExecutionResult.Fail(ErrorCodes.BrowserUnavailable, "Input dispatch failed.", uncertain: true);
+            if (resolved is null || clicks != 1 || button != "left") return ActionExecutionResult.Fail(ErrorCodes.BrowserUnavailable, "Input dispatch failed.", uncertain: true);
             await AgentFor(tab, resolved.Ref, x => $"domClick({J(x)}, {gen})");
         }
         // A click may start a document load: wait briefly for it to start, then for it to finish (bounded).
@@ -893,7 +909,89 @@ public sealed class WebViewBrowserController : IBrowserController
         }
         else tab.CancelNavigationWait();
         await SettleAfterInput(tab, ct);
-        return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { clicked = true, x, y, navigated = tab.Generation != genBefore }), tab.Info);
+        return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { clicked = true, clicks, button, x, y, navigated = tab.Generation != genBefore }), tab.Info);
+    }
+
+    private async Task<ActionExecutionResult> Hover(BrowserTab tab, BrowserActionRequest action, ElementInfo resolved, long gen, CancellationToken ct)
+    {
+        var (x, y, error) = await PointFor(tab, action, resolved, gen, ct, "hovered");
+        if (error is not null) return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable, error);
+        // Approach from just outside so mouseenter/mouseover fire even if the pointer was already nearby.
+        await Mouse(tab.Core!, "mouseMoved", Math.Max(0, x - 40), Math.Max(0, y - 40), 0);
+        await Mouse(tab.Core!, "mouseMoved", x, y, 0);
+        await SettleAfterInput(tab, ct);
+        return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { hovered = true, x, y }), tab.Info);
+    }
+
+    /// <summary>Real mouse drag (press, move in steps, release): works for HTML5 drag-and-drop and mouse-based drag libraries.</summary>
+    private async Task<ActionExecutionResult> Drag(BrowserTab tab, BrowserActionRequest action, ElementInfo resolved, long gen, CancellationToken ct)
+    {
+        var dest = await ResolveIn(tab, action.Destination!, gen);
+        if (FrameSnapshots.TryParseRef(resolved.Ref, out _, out _) || FrameSnapshots.TryParseRef(dest.Ref, out _, out _))
+            return ActionExecutionResult.Fail(ErrorCodes.Unsupported, "Drag inside a cross-origin frame isn't supported.");
+        var p = await Agent(tab, $"dragPoints({J(resolved.Ref)}, {J(dest.Ref)}, {gen})");
+        double x1 = p.GetProperty("x1").GetDouble(), y1 = p.GetProperty("y1").GetDouble(), x2 = p.GetProperty("x2").GetDouble(), y2 = p.GetProperty("y2").GetDouble();
+        var core = tab.Core!;
+        await Mouse(core, "mouseMoved", x1, y1, 0);
+        await Mouse(core, "mousePressed", x1, y1, 0, "left", 1, 1);
+        const int steps = 12;
+        for (var i = 1; i <= steps; i++)
+        {
+            await Mouse(core, "mouseMoved", x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps, 0, "left", 0, 1);
+            await Task.Delay(25, ct);
+        }
+        await Task.Delay(100, ct);
+        await Mouse(core, "mouseReleased", x2, y2, 0, "left", 1);
+        await SettleAfterInput(tab, ct);
+        return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { dragged = true, from = new { x = x1, y = y1 }, to = new { x = x2, y = y2 }, dropTarget = dest.Ref }), tab.Info);
+    }
+
+    /// <summary>
+    /// Clicks the target with Chromium's file chooser intercepted, then hands the chooser the approved files. Works for a
+    /// file field and for upload buttons that open a hidden one. No native dialog is shown.
+    /// </summary>
+    private async Task<ActionExecutionResult> Upload(BrowserTab tab, BrowserActionRequest action, ElementInfo resolved, long gen, CancellationToken ct)
+    {
+        if (FrameSnapshots.TryParseRef(resolved.Ref, out _, out _))
+            return ActionExecutionResult.Fail(ErrorCodes.Unsupported, "Uploading inside a cross-origin frame isn't supported.");
+        var files = action.Files!;
+        var core = tab.Core!;
+        var opened = new TaskCompletionSource<(long Node, string Mode)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var receiver = core.GetDevToolsProtocolEventReceiver("Page.fileChooserOpened");
+        void OnChooser(object? s, CoreWebView2DevToolsProtocolEventReceivedEventArgs e)
+        {
+            using var d = JsonDocument.Parse(e.ParameterObjectAsJson);
+            var node = d.RootElement.TryGetProperty("backendNodeId", out var b) ? b.GetInt64() : 0;
+            var mode = d.RootElement.TryGetProperty("mode", out var m) ? m.GetString() ?? "" : "";
+            opened.TrySetResult((node, mode));
+        }
+        receiver.DevToolsProtocolEventReceived += OnChooser;
+        try
+        {
+            await core.CallDevToolsProtocolMethodAsync("Page.enable", "{}");
+            await core.CallDevToolsProtocolMethodAsync("Page.setInterceptFileChooserDialog", J(new { enabled = true }));
+            var (x, y, error) = await PointFor(tab, action, resolved, gen, ct);
+            if (error is not null) return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable, error);
+            await Mouse(core, "mouseMoved", x, y, 0);
+            await Mouse(core, "mousePressed", x, y, 0, "left", 1, 1);
+            await Mouse(core, "mouseReleased", x, y, 0, "left", 1);
+            if (await Task.WhenAny(opened.Task, Task.Delay(5000, ct)) != opened.Task)
+                return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable,
+                    "Clicking the target didn't open a file chooser, so nothing was uploaded. Target the page's upload button or file field.");
+            var (nodeId, mode) = opened.Task.Result;
+            if (nodeId == 0) return ActionExecutionResult.Fail(ErrorCodes.Unsupported, "The file chooser didn't identify its file field; nothing was uploaded.");
+            if (mode == "selectSingle" && files.Count > 1)
+                return ActionExecutionResult.Fail(ErrorCodes.InvalidRequest, $"This field takes one file; {files.Count} were given. Nothing was uploaded.");
+            await core.CallDevToolsProtocolMethodAsync("DOM.setFileInputFiles", J(new { files, backendNodeId = nodeId }));
+            await SettleAfterInput(tab, ct);
+            return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { uploaded = files.Count, names = files.Select(Path.GetFileName).ToArray() }), tab.Info);
+        }
+        finally
+        {
+            receiver.DevToolsProtocolEventReceived -= OnChooser;
+            try { await core.CallDevToolsProtocolMethodAsync("Page.setInterceptFileChooserDialog", J(new { enabled = false })); }
+            catch (Exception ex) { _log.LogDebug(ex, "Turning off file chooser interception"); }
+        }
     }
 
     /// <summary>

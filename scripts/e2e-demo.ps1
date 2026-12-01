@@ -17,7 +17,9 @@ param(
     [switch]$NoBuild,
     [switch]$KeepRunning,
     [string]$DataDir = (Join-Path $env:TEMP ("aibb-e2e-" + [guid]::NewGuid().ToString("N").Substring(0, 8))),
-    [int]$SitePort = 5199
+    [int]$SitePort = 5199,
+    # Run only the setup steps plus steps whose name matches this pattern (results aren't saved).
+    [string]$Only
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -41,6 +43,7 @@ $env:AIBB_NO_SHELL_OPEN = "1" # session reports are written but not opened in a 
 
 # ---------------------------------------------------------------- helpers
 function Step([string]$Name, [scriptblock]$Body) {
+    if ($Only -and $Name -notmatch $Only -and $Name -notmatch '^(Unauthenticated|Pairing|Agent can observe|Actions require|Start task)') { return }
     $ok = $false; $detail = ""
     try {
         $out = @(& $Body); $r = if ($out.Count) { $out[-1] } else { $null }
@@ -362,6 +365,66 @@ try {
         $stillOpen = [bool](@((Bridge @("tabs")).Json.result) | Where-Object { $_.tabId -eq $mine.tabId })
         if (-not ($noTab -and $closed.Exit -eq 0 -and $gone -and $held -and $stillOpen)) { Write-Host "    noTab=$noTab closed=$($closed.Exit) gone=$gone held=$held stillOpen=$stillOpen popup=$($popup.tabId) mine=$($mine.tabId)" }
         $noTab -and $closed.Exit -eq 0 -and $gone -and $held -and $stillOpen
+    }
+
+    Step "Pointer: hover opens a hover-only menu; right-click opens the page's context menu (both low risk, no prompt)" {
+        Bridge @("navigate", "$Site/interactions.html", "--wait", "10") | Out-Null
+        $h = Bridge @("hover", "--role", "button", "--name", "Account menu", "--wait", "15")
+        $s = (Bridge @("snapshot")).Json.result
+        $menu = [bool]($s.elements | Where-Object { $_.name -eq "Profile settings" })
+        $hovered = $s.text -match "Hovered: Account menu"
+        $r = Bridge @("rightclick", "--role", "button", "--name", "Quarterly report row", "--wait", "15")
+        $ctx = (Bridge @("snapshot")).Json.result.text -match "Context menu: Quarterly report"
+        if (-not ($h.Exit -eq 0 -and $menu -and $hovered -and $r.Exit -eq 0 -and $ctx)) { Write-Host "    hover=$($h.Exit) menu=$menu hovered=$hovered right=$($r.Exit) ctx=$ctx $($h.Raw) $($r.Raw)" }
+        $h.Exit -eq 0 -and $menu -and $hovered -and $r.Exit -eq 0 -and $ctx
+    }
+
+    Step "Pointer: double-click asks first (unrecognised control) and runs once approved" {
+        Bridge @("key", "Escape", "--wait", "10") | Out-Null # close the context menu from the previous step: it covers the row
+        $h = Start-BridgeAsync @("dblclick", "--role", "button", "--name", "Quarterly report row", "--wait", "60")
+        Approve-IfAsked; $r = Wait-Bridge $h
+        $done = (Bridge @("snapshot")).Json.result.text -match "Double-clicked: Quarterly report"
+        if (-not ($r.Exit -eq 0 -and $done)) { Write-Host "    exit=$($r.Exit) done=$done $($r.Raw)" }
+        $r.Exit -eq 0 -and $done
+    }
+
+    Step "Drag and drop: an HTML5 card moves to Done and a mouse-driven slider moves, each after approval" {
+        $h = Start-BridgeAsync @("drag", "--role", "listitem", "--name", "Task A", "--to-role", "region", "--to-name", "Done column", "--wait", "60")
+        Approve-Next; $r1 = Wait-Bridge $h
+        $card = (Bridge @("snapshot")).Json.result.text -match "Dropped: Task A in Done"
+        $h = Start-BridgeAsync @("drag", "--role", "slider", "--name", "Volume knob", "--to-role", "region", "--to-name", "Volume end", "--wait", "60")
+        Approve-Next; $r2 = Wait-Bridge $h
+        $knob = (Bridge @("snapshot")).Json.result.text -match "Knob moved: max"
+        if (-not ($r1.Exit -eq 0 -and $card -and $r2.Exit -eq 0 -and $knob)) { Write-Host "    card=$($r1.Exit)/$card knob=$($r2.Exit)/$knob $($r1.Raw) $($r2.Raw)" }
+        $r1.Exit -eq 0 -and $card -and $r2.Exit -eq 0 -and $knob
+    }
+
+    Step "Upload: refused outside the allowed folders; approved files reach the page via a file field and a button; a file changed after proposal is refused" {
+        $up = Join-Path $DataDir "uploads"; New-Item -ItemType Directory -Force $up | Out-Null
+        Set-Content (Join-Path $up "alpha.txt") "alpha contents" -Encoding ascii
+        Set-Content (Join-Path $up "beta.txt") "beta contents" -Encoding ascii
+        Set-Content (Join-Path $Out "outside.txt") "not allowed" -Encoding ascii
+        $outside = Bridge @("upload", "--label", "Attachment", "--file", (Join-Path $Out "outside.txt"))
+        $refused = $outside.Json.error.code -eq "OUT_OF_SCOPE"
+
+        $h = Start-BridgeAsync @("upload", "--label", "Attachment", "--files", "$(Join-Path $up 'alpha.txt');$(Join-Path $up 'beta.txt')", "--wait", "60")
+        Approve-Next; $r1 = Wait-Bridge $h
+        $t1 = (Bridge @("snapshot")).Json.result.text
+        $field = $t1 -match "Uploaded: alpha.txt, beta.txt" -and $t1 -match "alpha contents"
+
+        $h = Start-BridgeAsync @("upload", "--role", "button", "--name", "Choose documents", "--file", (Join-Path $up "beta.txt"), "--wait", "60")
+        Approve-Next; $r2 = Wait-Bridge $h
+        $button = (Bridge @("snapshot")).Json.result.text -match "Uploaded: beta.txt"
+
+        $p = Bridge @("upload", "--label", "Attachment", "--file", (Join-Path $up "alpha.txt"), "--wait", "0")
+        Set-Content (Join-Path $up "alpha.txt") "swapped after proposal" -Encoding ascii
+        Approve-Next
+        $st = Bridge @("action-status", $p.Json.actionId, "--wait", "20")
+        $swapRefused = $st.Json.error.code -eq "APPROVAL_INVALIDATED" -or $st.Json.result.errorCode -eq "APPROVAL_INVALIDATED"
+        $notSent = -not ((Bridge @("snapshot")).Json.result.text -match "swapped")
+        $ok = $refused -and $r1.Exit -eq 0 -and $field -and $r2.Exit -eq 0 -and $button -and $swapRefused -and $notSent
+        if (-not $ok) { Write-Host "    refused=$refused field=$($r1.Exit)/$field button=$($r2.Exit)/$button swap=$swapRefused notSent=$notSent $($outside.Raw) $($r1.Raw) $($r2.Raw) $($st.Raw)" }
+        $ok
     }
 
     Step "Download asks the operator; declining saves nothing" {

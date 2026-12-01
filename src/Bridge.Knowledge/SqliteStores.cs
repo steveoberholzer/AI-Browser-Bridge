@@ -72,7 +72,7 @@ public sealed class SqliteActionStore(BridgeDatabase db) : IActionStore
         return new
         {
             a.Id, a.AgentId, a.AgentName, Request = safe, a.ActionHash, a.CorrelationId, a.ProfileId, a.Origin, a.DocumentGeneration,
-            a.ResolvedTarget, a.Risk, a.PolicyReason, a.PolicyTrail, a.State, a.ApprovalId, a.ErrorCode, a.ErrorMessage, a.DenialReason,
+            a.ResolvedTarget, a.ResolvedDestination, a.UploadManifest, a.Risk, a.PolicyReason, a.PolicyTrail, a.State, a.ApprovalId, a.ErrorCode, a.ErrorMessage, a.DenialReason,
             a.CreatedUtc, a.UpdatedUtc, a.ApprovalExpiresUtc,
             Result = a.Result is null ? null : new { a.Result.Success, a.Result.ErrorCode, a.Result.UrlAfter, a.Result.DocumentGenerationAfter }
         };

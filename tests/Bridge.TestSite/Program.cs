@@ -55,7 +55,7 @@ public static class TestSiteApp
 
         app.MapGet("/", () => Html("index.html"));
         foreach (var page in new[] { "form.html", "contacts.html", "spa.html", "iframe.html", "frame-inner.html", "shadow.html", "duplicates.html",
-                     "autosave.html", "search.html", "delayed.html", "popup.html", "download.html", "injection.html", "login.html", "permission.html", "readonly-probe.html", "frame-readonly.html" })
+                     "autosave.html", "search.html", "delayed.html", "popup.html", "download.html", "injection.html", "login.html", "permission.html", "readonly-probe.html", "frame-readonly.html", "interactions.html" })
             app.MapGet("/" + page, () => Html(page));
 
         app.MapGet("/api/contacts", () => Results.Json(state.Contacts.Values.OrderBy(c => c.Id)));

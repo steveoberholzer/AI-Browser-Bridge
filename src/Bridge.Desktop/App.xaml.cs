@@ -108,6 +108,7 @@ public partial class App : Application
         UserOnlyAcl.ApplyToFile(BridgePaths.KnowledgeDb);
         _audit = new SqliteAuditWriter(BridgePaths.AuditDb, clock);
         UserOnlyAcl.ApplyToFile(BridgePaths.AuditDb);
+        Directory.CreateDirectory(BridgePaths.Uploads); // files agents may upload from (besides Documents, Desktop, Downloads)
         var events = new EventBus(clock);
         var profiles = new SqliteProfileStore(db);
         var knowledge = new SqliteKnowledgeRepository(db, clock);

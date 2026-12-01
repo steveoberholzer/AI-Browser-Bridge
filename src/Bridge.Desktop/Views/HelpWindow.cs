@@ -129,6 +129,11 @@ public sealed class HelpWindow : Window
             "Chat about it: pause the action and discuss it with the agent first."),
         H2("Risk"),
         P("Risk comes from the real element on the page, never from the agent's description: delete and similar controls are High; typing and saving are Medium; reading and same-site links are Low or Safe. In PROD (and Unknown) environments, risk is raised one level. Unrecognised controls are Unknown and always ask."),
+        Bullets(
+            "Hover and right-click are Low. A double-click is rated like a click on the same control.",
+            "Drag and drop is Medium, and High when the drop target looks destructive (Trash, Delete, Archive). Its card says where the item will be dropped.",
+            "File upload is always High, so it always asks, in every mode except an unrestricted lease. The card lists each file, its size and its folder. Files can only come from Documents, Desktop, Downloads or the uploads folder in the bridge's data folder, never hidden folders or links. If a file changes after you see the card, the upload is refused.",
+            "Uploads and drags never offer Batch or Task grants: each one asks."),
         H2("Modes and overrides"),
         Bullets(
             "Read Only: observation and safe navigation only.",

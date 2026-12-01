@@ -269,6 +269,17 @@ public sealed class McpServer
                 if (Str(a, "tab") is null) throw new ToolArgumentException("tab is required: the id of the tab to close (from tabs).");
                 return await Act("close", a, [], ct);
             case "click": return await Act("click", a, new JsonObject { ["target"] = Target(a, true) }, ct);
+            case "double_click": return await Act("doubleClick", a, new JsonObject { ["target"] = Target(a, true) }, ct);
+            case "right_click": return await Act("rightClick", a, new JsonObject { ["target"] = Target(a, true) }, ct);
+            case "hover": return await Act("hover", a, new JsonObject { ["target"] = Target(a, true) }, ct);
+            case "drag": return await Act("drag", a, new JsonObject { ["target"] = Target(a, true), ["destination"] = Target(a, true, "to") }, ct);
+            case "upload":
+            {
+                var files = StrArray(a, "files") ?? throw new ToolArgumentException("files is required: full paths of the files to upload.");
+                if (files.Count == 0 || files.Any(f => f?.GetValue<string>() is not { } p || !Path.IsPathFullyQualified(p)))
+                    throw new ToolArgumentException("files must be full local paths, e.g. C:\\Users\\you\\Documents\\report.pdf.");
+                return await Act("upload", a, new JsonObject { ["target"] = Target(a, true), ["files"] = files }, ct);
+            }
             case "fill": return await Act("fill", a, new JsonObject { ["target"] = Target(a, true), ["value"] = Req(a, "value") }, ct);
             case "select":
                 return await Act("select", a, new JsonObject { ["target"] = Target(a, true), ["values"] = StrArray(a, "values") ?? throw new ToolArgumentException("values is required.") }, ct);
@@ -455,16 +466,16 @@ public sealed class McpServer
         _ => null,
     };
 
-    private static JsonObject? Target(JsonObject a, bool required)
+    private static JsonObject? Target(JsonObject a, bool required, string key = "target")
     {
-        var src = a["target"] as JsonObject;
+        var src = a[key] as JsonObject;
         var t = new JsonObject();
         if (src is not null)
             foreach (var k in new[] { "ref", "role", "name", "label", "testId", "css", "text", "index", "x", "y" })
                 if (src[k] is { } v) t[k] = v.DeepClone();
         if (t.Count == 0)
         {
-            if (required) throw new ToolArgumentException("target is required: { ref } from a snapshot, or { role, name }, { label }, { testId }, { css }, { text } (optional index), or { x, y }.");
+            if (required) throw new ToolArgumentException(key + " is required: { ref } from a snapshot, or { role, name }, { label }, { testId }, { css }, { text } (optional index)" + (key == "target" ? ", or { x, y }." : "."));
             return null;
         }
         return t;

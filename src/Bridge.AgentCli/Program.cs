@@ -50,6 +50,11 @@ public static class Program
                 "reload" => await cli.Act("reload", []),
                 "close-tab" => args.Opt("tab") is null ? throw new UsageException("close-tab --tab <id>  (ids from: bridge tabs)") : await cli.Act("close", []),
                 "click" => await cli.Act("click", new JsonObject { ["target"] = cli.Target(required: true) }),
+                "dblclick" => await cli.Act("doubleClick", new JsonObject { ["target"] = cli.Target(required: true) }),
+                "rightclick" => await cli.Act("rightClick", new JsonObject { ["target"] = cli.Target(required: true) }),
+                "hover" => await cli.Act("hover", new JsonObject { ["target"] = cli.Target(required: true) }),
+                "drag" => await cli.Act("drag", new JsonObject { ["target"] = cli.Target(required: true), ["destination"] = cli.Target(required: true, prefix: "to-") }),
+                "upload" => await cli.Act("upload", new JsonObject { ["target"] = cli.Target(required: true), ["files"] = cli.Files() }),
                 "fill" => await cli.Act("fill", new JsonObject { ["target"] = cli.Target(required: true), ["value"] = cli.Value() }),
                 "select" => await cli.Act("select", new JsonObject { ["target"] = cli.Target(required: true), ["values"] = new JsonArray(cli.Values()) }),
                 "key" => await cli.Act("key", new JsonObject
@@ -172,6 +177,10 @@ public static class Program
           (the CLI remembers the task from task-start and uses it when --task is omitted)
         Act (all pass policy; may wait for operator approval):
           bridge navigate <url> | back | forward | reload        [--task <id>] [--tab <id>]
+          bridge hover <target> | dblclick <target> | rightclick <target>
+          bridge drag <target> --to-ref g4:e9 | --to-label/--to-name/--to-role/--to-text/--to-css/--to-testid   (drop target)
+          bridge upload <target> (--file <path> | --files "a.pdf;b.pdf")   always needs approval; files from Documents,
+                                Desktop, Downloads or the bridge's uploads folder only
           bridge close-tab --tab <id>          tabs you or the page opened close without approval; the last tab stays open
           bridge click  <target>                                [--task <id>]
           bridge fill   <target> (--value <v> | --value-stdin)   (use --value-stdin for anything sensitive)
@@ -353,6 +362,8 @@ internal sealed class Cli
             "cancelled" => Program.Exit.Cancelled,
             _ when error is "STALE_STATE" or "STALE_ELEMENT" => Program.Exit.Stale,
             _ when error is "TIMEOUT" || code == HttpStatusCode.GatewayTimeout => Program.Exit.Timeout,
+            // GET /actions/{id} answers 200 with status "failed": the action failed even though the HTTP call worked.
+            "failed" => Program.Exit.Failed,
             _ when (int)code is >= 200 and < 300 => Program.Exit.Ok,
             _ when code == HttpStatusCode.Forbidden => Program.Exit.Denied,
             _ => Program.Exit.Failed,
@@ -385,20 +396,34 @@ internal sealed class Cli
         return active?["tabId"]?.GetValue<string>() ?? throw new UsageException(c == HttpStatusCode.Unauthorized ? "Unauthorized: pair first." : "No tab is open; pass --tab or open one.");
     }
 
-    public JsonObject? Target(bool required)
+    public JsonObject? Target(bool required, string prefix = "")
     {
         var t = new JsonObject
         {
-            ["ref"] = _a.Opt("ref"), ["role"] = _a.Opt("role"), ["name"] = _a.Opt("name"), ["label"] = _a.Opt("label"), ["testId"] = _a.Opt("testid"),
-            ["css"] = _a.Opt("css"), ["text"] = _a.Opt("text"), ["index"] = _a.Int("index"), ["x"] = _a.Double("x"), ["y"] = _a.Double("y"),
+            ["ref"] = _a.Opt(prefix + "ref"), ["role"] = _a.Opt(prefix + "role"), ["name"] = _a.Opt(prefix + "name"), ["label"] = _a.Opt(prefix + "label"),
+            ["testId"] = _a.Opt(prefix + "testid"), ["css"] = _a.Opt(prefix + "css"), ["text"] = _a.Opt(prefix + "text"), ["index"] = _a.Int(prefix + "index"),
         };
+        if (prefix.Length == 0) { t["x"] = _a.Double("x"); t["y"] = _a.Double("y"); }
         StripNulls(t);
         if (t.Count == 0)
         {
-            if (required) throw new UsageException("A target is required: --ref, --role/--name, --label, --testid, --css, --text or --x/--y.");
+            if (required)
+                throw new UsageException(prefix.Length == 0
+                    ? "A target is required: --ref, --role/--name, --label, --testid, --css, --text or --x/--y."
+                    : $"A drop target is required: --{prefix}ref, --{prefix}role/--{prefix}name, --{prefix}label, --{prefix}testid, --{prefix}css or --{prefix}text.");
             return null;
         }
         return t;
+    }
+
+    /// <summary>--file &lt;path&gt; or --files "a.pdf;b.pdf"; relative paths are made absolute from the current folder.</summary>
+    public JsonArray Files()
+    {
+        var list = new List<string>();
+        if (_a.Opt("file") is { } one) list.Add(one);
+        if (_a.Opt("files") is { } many) list.AddRange(many.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        if (list.Count == 0) throw new UsageException("upload needs --file <path> or --files \"a.pdf;b.pdf\".");
+        return new JsonArray(list.Select(f => (JsonNode)Path.GetFullPath(f)).ToArray());
     }
 
     public string Value()

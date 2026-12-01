@@ -125,6 +125,7 @@
     if (el.isContentEditable && el.getAttribute('contenteditable') !== null) return true;
     const role = (el.getAttribute('role') || '').toLowerCase();
     if (INTERACTIVE_ROLES.has(role)) return true;
+    if (el.getAttribute('draggable') === 'true') return true;
     const ti = el.getAttribute('tabindex');
     return ti !== null && parseInt(ti, 10) >= 0 && !!(el.onclick || el.getAttribute('onclick'));
   }
@@ -294,7 +295,8 @@
     }
     if (target.name) {
       const want = norm(target.name);
-      const pool = cands.filter(c => isInteractive(c.el));
+      // With a role (e.g. region, listitem for drop targets) any element of that role may match; otherwise interactive ones only.
+      const pool = target.role ? cands : cands.filter(c => isInteractive(c.el));
       const exact = pool.filter(c => norm(accessibleName(c.el)) === want);
       cands = exact.length ? exact : pool.filter(c => norm(accessibleName(c.el)).includes(want));
     }
@@ -366,6 +368,24 @@
     let hit = (el.getRootNode().elementFromPoint ? el.getRootNode() : doc).elementFromPoint(lx, ly);
     const ok = hit && (hit === el || el.contains(hit) || hit.contains(el) || (hit.shadowRoot && hit.shadowRoot.contains(el)) || (hit.getRootNode && hit.getRootNode().host === el));
     return { ok: true, x: x, y: y, obscured: !ok, obscuredBy: ok ? null : (hit ? (hit.tagName.toLowerCase() + (hit.id ? '#' + hit.id : '')) : 'nothing') };
+  }
+
+  // Drag: both elements in the top document, scrolled so both centres are on screen.
+  function dragPoints(srcRef, dstRef, gen) {
+    const a = elementByRef(srcRef, gen); if (a.error) return a;
+    const b = elementByRef(dstRef, gen); if (b.error) return b;
+    if (a.el.ownerDocument !== document || b.el.ownerDocument !== document)
+      return { error: 'UNSUPPORTED', message: 'Drag works within the top-level page only (not inside frames).' };
+    if (a.el === b.el || a.el.contains(b.el)) return { error: 'INVALID_REQUEST', message: 'The drop target is the dragged element itself.' };
+    b.el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    a.el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    const ra = a.el.getBoundingClientRect(), rb = b.el.getBoundingClientRect();
+    const c = r => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    const on = p => p.x >= 0 && p.y >= 0 && p.x <= innerWidth && p.y <= innerHeight;
+    const pa = c(ra), pb = c(rb);
+    if (ra.width <= 0 || rb.width <= 0 || !on(pa) || !on(pb))
+      return { error: 'ELEMENT_NOT_INTERACTABLE', message: 'The item and the drop target must both be visible on screen at once; scroll or resize first.' };
+    return { ok: true, x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y };
   }
 
   function domClick(ref, gen) {
@@ -627,7 +647,7 @@
 
   const api = Object.freeze({
     version: 1,
-    setGeneration, snapshot, resolve, prepareClick, domClick, focusAndClear, setValue, commit, select, focus, scroll, inspect, sanitisedHtml, waitState,
+    setGeneration, snapshot, resolve, prepareClick, dragPoints, domClick, focusAndClear, setValue, commit, select, focus, scroll, inspect, sanitisedHtml, waitState,
     announce, frameRect, frameHit,
     setRecording: on => { recording = !!on; return recording; },
     isRecording: () => recording,

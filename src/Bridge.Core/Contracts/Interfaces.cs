@@ -41,6 +41,8 @@ public sealed record PolicyContext
     public bool ProfileConfirmed { get; init; }
     public TabInfo? Tab { get; init; }
     public ElementInfo? Element { get; init; }
+    /// <summary>Drag: the resolved drop target.</summary>
+    public ElementInfo? Destination { get; init; }
     /// <summary>Origin the action applies to (navigation target for navigate).</summary>
     public string? TargetOrigin { get; init; }
     public OperatingMode Mode { get; init; }
