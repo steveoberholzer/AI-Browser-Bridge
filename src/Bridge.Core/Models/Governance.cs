@@ -26,6 +26,12 @@ public sealed record PolicyRule
     public RiskLevel MaxRisk { get; init; } = RiskLevel.Medium;
     /// <summary>For Deny/RequireApproval classification rules: the risk to assign when matched.</summary>
     public RiskLevel? AssignRisk { get; init; }
+    /// <summary>Page grants: only this tab...</summary>
+    public string? TabId { get; init; }
+    /// <summary>...and only this document generation (any navigation or SPA route change ends the grant).</summary>
+    public long? DocumentGeneration { get; init; }
+    /// <summary>Never matches credential/secret fields, or actions whose target wasn't resolved.</summary>
+    public bool ExcludeSensitive { get; init; }
     public int? RemainingUses { get; set; }
     public DateTimeOffset? ExpiresUtc { get; init; }
     public DateTimeOffset CreatedUtc { get; init; }
@@ -105,6 +111,8 @@ public sealed class ApprovalRequest
     public EnvironmentKind Environment { get; init; }
     public required string TargetDescription { get; init; }
     public required string ActionSummary { get; init; }
+    public ActionType? ActionType { get; init; }
+    public bool SensitiveTarget { get; init; }
     public string? CurrentValue { get; init; }
     public string? ProposedValue { get; init; }
     public string? Rationale { get; init; }
@@ -124,7 +132,7 @@ public sealed class ApprovalRequest
 }
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<ApprovalGrantScope>))]
-public enum ApprovalGrantScope { Once, Batch, Task }
+public enum ApprovalGrantScope { Once, Batch, Task, Page }
 
 public sealed record ApprovalDecisionOptions
 {

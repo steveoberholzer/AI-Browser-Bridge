@@ -237,6 +237,92 @@ public class DispatcherTests : IDisposable
         Assert.Equal(ActionState.AwaitingApproval, other.State); // no implicit widening to other controls
     }
 
+    private BrowserActionRequest Fill(string label, string value) => new()
+    {
+        Type = ActionType.Fill, TabId = "tab-1", TaskId = _task.Id, Target = new ElementTarget { Label = label }, Value = value, Intent = label + value,
+    };
+
+    private async Task<ActionRecord> ApprovePage(ActionRecord r)
+    {
+        Assert.Equal(ActionState.AwaitingApproval, r.State);
+        Assert.True(_t.Runtime.Approvals.Approve(r.ApprovalId!, "op", new ApprovalDecisionOptions { Scope = ApprovalGrantScope.Page }));
+        await D.WaitForExecutionAsync(r.Id, TimeSpan.FromSeconds(5));
+        Assert.Equal(ActionState.Succeeded, r.State);
+        return r;
+    }
+
+    [Fact]
+    public async Task Page_grant_covers_other_fields_on_the_page_but_not_secrets_or_clicks()
+    {
+        await ApprovePage(await Submit(Fill("Last name", "Hopper")));
+        var other = await Submit(Fill("First name", "Grace"));
+        Assert.Equal(ActionState.Succeeded, other.State); // another field, no prompt
+        var secret = await Submit(Fill("Password", "hunter2"));
+        Assert.Equal(ActionState.AwaitingApproval, secret.State); // credential fields are never covered
+        var click = await Submit(Click("Save"));
+        Assert.Equal(ActionState.AwaitingApproval, click.State); // clicks are never covered
+    }
+
+    [Fact]
+    public async Task Page_grant_ends_when_the_page_changes()
+    {
+        await ApprovePage(await Submit(Fill("Last name", "Hopper")));
+        _t.Browser.SimulateNavigation("tab-1");
+        var after = await Submit(Fill("First name", "Grace"));
+        Assert.Equal(ActionState.AwaitingApproval, after.State);
+    }
+
+    [Fact]
+    public async Task Page_grant_ends_on_emergency_stop_and_expiry()
+    {
+        await ApprovePage(await Submit(Fill("Last name", "A")));
+        await D.EmergencyStopAsync("op");
+        D.Resume("op");
+        Assert.Empty(_t.Runtime.Rules.Ephemeral);
+        Assert.Equal(ActionState.AwaitingApproval, (await Submit(Fill("First name", "B"))).State);
+
+        var task2 = _t.Runtime.Tasks.Begin(_agent, "second", _t.Profile.Id, null, null);
+        var first = await Submit(Fill("Last name", "C") with { TaskId = task2.Id });
+        await ApprovePage(first);
+        _t.Clock.Advance(TimeSpan.FromMinutes(11));
+        Assert.Equal(ActionState.AwaitingApproval, (await Submit(Fill("First name", "D") with { TaskId = task2.Id })).State);
+    }
+
+    [Fact]
+    public async Task Page_grant_also_approves_matching_requests_already_waiting()
+    {
+        var first = await Submit(Fill("Last name", "Hopper"));
+        var queued = await Submit(Fill("First name", "Grace"));
+        var queuedSecret = await Submit(Fill("Password", "hunter2"));
+        var queuedClick = await Submit(Click("Save"));
+        Assert.Equal(ActionState.AwaitingApproval, queued.State);
+        await ApprovePage(first);
+        await D.WaitForExecutionAsync(queued.Id, TimeSpan.FromSeconds(5));
+        Assert.Equal(ActionState.Succeeded, queued.State);
+        Assert.Equal(ActionState.AwaitingApproval, queuedSecret.State);
+        Assert.Equal(ActionState.AwaitingApproval, queuedClick.State);
+    }
+
+    [Fact]
+    public void Page_grant_is_only_offered_for_non_sensitive_fill_and_select()
+    {
+        Assert.True(ActionDispatcher.CanGrantPage(ActionType.Fill, RiskLevel.Medium, sensitive: false));
+        Assert.True(ActionDispatcher.CanGrantPage(ActionType.Select, RiskLevel.High, sensitive: false));
+        Assert.False(ActionDispatcher.CanGrantPage(ActionType.Fill, RiskLevel.High, sensitive: true));
+        Assert.False(ActionDispatcher.CanGrantPage(ActionType.Click, RiskLevel.Medium, sensitive: false));
+        Assert.False(ActionDispatcher.CanGrantPage(ActionType.Fill, RiskLevel.Unknown, sensitive: false));
+    }
+
+    [Fact]
+    public async Task Page_grant_on_a_click_approval_is_ignored()
+    {
+        var r = await Submit(Click("Save"));
+        _t.Runtime.Approvals.Approve(r.ApprovalId!, "op", new ApprovalDecisionOptions { Scope = ApprovalGrantScope.Page });
+        await D.WaitForExecutionAsync(r.Id, TimeSpan.FromSeconds(5));
+        Assert.Empty(_t.Runtime.Rules.Ephemeral);
+        Assert.Equal(ActionState.AwaitingApproval, (await Submit(Fill("Last name", "x"))).State);
+    }
+
     [Fact]
     public async Task Script_is_denied_in_supervised_and_no_alternate_route_exists()
     {

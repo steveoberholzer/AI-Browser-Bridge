@@ -237,6 +237,7 @@ public sealed class ActionDispatcher : IDisposable
             AgentName = record.AgentName, TaskGoal = ctx.Task?.Goal, ProfileName = profile.DisplayName, Customer = profile.Customer, Environment = profile.Environment,
             TargetDescription = DescribeTarget(record),
             ActionSummary = Summarise(record),
+            ActionType = record.Request.Type, SensitiveTarget = record.ResolvedTarget?.Sensitive == true,
             CurrentValue = record.ResolvedTarget?.Sensitive == true ? Redactor.Mask : Redactor.RedactText(record.ResolvedTarget?.CurrentValue),
             ProposedValue = record.ResolvedTarget?.Sensitive == true && record.Request.Value is not null ? Redactor.Mask : Redactor.RedactText(record.Request.Value ?? (record.Request.Values is null ? null : string.Join(", ", record.Request.Values))),
             Rationale = Redactor.RedactText(record.Request.Intent), Risk = decision.Risk, RiskReason = decision.Reason,
@@ -266,9 +267,58 @@ public sealed class ActionDispatcher : IDisposable
     {
         if (!_actions.TryGetValue(e.Approval.ActionId, out var record)) return;
         Update(record, ActionState.Approved);
+        PolicyRule? pageGrant = null;
         if (e.Options.Scope is ApprovalGrantScope.Batch or ApprovalGrantScope.Task)
             AddBoundedGrant(record, e.Approval, e.Options);
+        else if (e.Options.Scope == ApprovalGrantScope.Page)
+            pageGrant = AddPageGrant(record, e.Approval, e.Options);
         _ = StartExecution(record, e.Approval);
+        if (pageGrant is not null) ApproveQueuedUnderGrant(pageGrant, e.Approval);
+    }
+
+    public static bool CanGrantPage(ActionType type, RiskLevel risk, bool sensitive) =>
+        type is ActionType.Fill or ActionType.Select && risk < RiskLevel.Unknown && !sensitive;
+
+    /// <summary>
+    /// "All form fields on this page": fill/select on any non-sensitive field, same agent, task, profile, origin, tab and
+    /// document generation, no higher risk than the approved action, for a bounded time. Navigating or an SPA route change
+    /// bumps the generation and ends it. Clicks, keys and credential fields are never covered.
+    /// </summary>
+    private PolicyRule? AddPageGrant(ActionRecord record, ApprovalRequest approval, ApprovalDecisionOptions o)
+    {
+        var type = record.Request.Type!.Value;
+        if (!CanGrantPage(type, record.Risk, record.ResolvedTarget?.Sensitive == true)) return null;
+        var rule = new PolicyRule
+        {
+            Id = Ids.New("rule"), Name = $"Form fields on this page (approval {approval.Id})", Effect = PolicyEffect.Allow, Scope = RuleScope.Batch,
+            ActionTypes = [ActionType.Fill, ActionType.Select], OriginPattern = approval.Binding.Origin is { Length: > 0 } origin ? origin : null,
+            ProfileIds = [approval.Binding.ProfileId], AgentId = record.AgentId, TaskId = record.Request.TaskId,
+            TabId = approval.Binding.TabId, DocumentGeneration = approval.Binding.DocumentGeneration, ExcludeSensitive = true,
+            MaxRisk = record.Risk, ExpiresUtc = _clock.UtcNow + o.BatchDuration, CreatedUtc = _clock.UtcNow, CreatedBy = approval.DecidedBy ?? "operator",
+        };
+        _rules.AddEphemeral(rule);
+        _ = _audit.WriteAsync("policy", "grant.created", agentId: record.AgentId, operatorIdentity: approval.DecidedBy, approvalRef: approval.Id,
+            details: $"rule={rule.Id}; scope=Page; types=Fill,Select; origin={rule.OriginPattern}; tab={rule.TabId}; generation={rule.DocumentGeneration}; maxRisk={rule.MaxRisk}; expires={rule.ExpiresUtc:u}");
+        return rule;
+    }
+
+    /// <summary>Approves requests already waiting that the new page grant covers (an agent that queued several fields).</summary>
+    private void ApproveQueuedUnderGrant(PolicyRule rule, ApprovalRequest source)
+    {
+        foreach (var a in _approvals.Pending)
+        {
+            if (a.Id == source.Id || a.State != ActionState.AwaitingApproval || a.RequireTypedConfirmation) continue;
+            if (!_actions.TryGetValue(a.ActionId, out var rec) || rec.IsTerminal) continue;
+            var agent = _agents.Agents.FirstOrDefault(x => x.Id == rec.AgentId);
+            var tab = _browser.GetTab(a.Binding.TabId);
+            if (agent is null || tab is null || tab.DocumentGeneration != a.Binding.DocumentGeneration) continue;
+            var task = rec.Request.TaskId is null ? null : _tasks.Get(rec.Request.TaskId);
+            var ctx = BuildContext(agent, rec.Request, rec.Request.Type!.Value, task, tab, rec.ResolvedTarget);
+            if (!RuleSet.Matches(rule, ctx) || rec.Risk > rule.MaxRisk) continue;
+            _approvals.Approve(a.Id, source.DecidedBy ?? "operator", new ApprovalDecisionOptions());
+            _ = _audit.WriteAsync("approval", "approval.covered", agentId: rec.AgentId, operatorIdentity: source.DecidedBy, actionId: rec.Id, approvalRef: a.Id,
+                details: $"approved under page grant {rule.Id} from approval {source.Id}");
+        }
     }
 
     /// <summary>Batch / task grants match the exact action type, origin and resolved control name; no implicit widening.</summary>
@@ -525,6 +575,7 @@ public sealed class ActionDispatcher : IDisposable
         old.Cancel(); // cancels queued (waiting) and in-flight operations
         old.Dispose();
         _leases.RevokeAll("emergency stop", operatorIdentity);
+        _rules.ClearEphemeral(); // temporary grants from approvals don't survive a stop
         _approvals.CancelAll("emergency stop");
         foreach (var a in _actions.Values.Where(a => a.State is ActionState.Proposed or ActionState.Approved))
             Finish(a, ActionState.Cancelled, ErrorCodes.EmergencyStop, "Cancelled by emergency stop.");

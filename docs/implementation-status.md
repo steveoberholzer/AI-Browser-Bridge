@@ -19,20 +19,23 @@ Things that weren't tested are listed as such.
 
 ## Automated test results
 
-`dotnet test AiBrowserBridge.sln` on Windows 11 Pro 26200, .NET SDK 10.0.202, 2026-11-30:
+`dotnet test AiBrowserBridge.sln` on Windows 11 Pro 26200, .NET SDK 10.0.202, 2026-12-01:
 
 | Project | Passed | Failed | What it covers |
 |---|---|---|---|
-| Bridge.UnitTests | **89** | 0 | Policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions (rendered markdown follows status), rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
+| Bridge.UnitTests | **97** | 0 | Policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, page grants (other fields yes; secrets, clicks, a new page, stop and expiry no; queued requests approved), profile templates, frame snapshot merging, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions (rendered markdown follows status), rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
 | Bridge.IntegrationTests | **43** | 0 | Real Kestrel host: public vs authenticated routes, every route rejects unauthenticated calls, bad Host, CORS preflight refused, malformed and unknown JSON, oversized body, loopback-only listener, missing scope, rate limit, pairing returns the token once, safe read, blocked then approved delete, denials, privileged script, stale generation and locator, cross-agent isolation, parallel requests serialised, audit failure 503, emergency stop over HTTP, idempotency header, screenshot, question round trip, proposals need review, recording visibility, SSE with `Last-Event-ID` replay, OpenAPI contract (every mapped route is documented) |
-| Bridge.UiTests | **27** | 0 | The real WPF window's stop shortcuts are bound. Approval card Yes/No/Chat → back to decision. Cancellation. Expiry. Typed confirmation for a critical PROD delete. Emergency stop and resume. Unrestricted can't be picked as a mode. Lease warning acknowledgement and `UNRESTRICTED` typed confirmation. Red banner and countdown. Restore Safety Gates. Lease expiry. Restart safe mode (new runtime on the same database: Supervised, unconfirmed, no leases, pairing kept). Download/permission prompt defaults to No. Org restrictions load from the documented path and fail closed. Network log: blocked requests logged once, out-of-process frame documents added without duplicates. CLI argument parsing, exit codes, DPAPI token store. |
-| **Total** | **159** | **0** | |
+| Bridge.UiTests | **31** | 0 | The real WPF window's stop shortcuts are bound. Approval card Yes/No/Chat → back to decision. Cancellation. Expiry. Typed confirmation for a critical PROD delete. Emergency stop and resume. Unrestricted can't be picked as a mode. Lease warning acknowledgement and `UNRESTRICTED` typed confirmation. Red banner and countdown. Restore Safety Gates. Lease expiry. Restart safe mode (new runtime on the same database: Supervised, unconfirmed, no leases, pairing kept). Download/permission prompt defaults to No. Org restrictions load from the documented path and fail closed. Network log: blocked requests logged once, out-of-process frame documents added without duplicates. CLI argument parsing, exit codes, DPAPI token store. |
+| **Total** | **171** | **0** | |
 
 ## Live end-to-end results (`scripts/e2e-demo.ps1`)
 
 This drives the real desktop app, with real WebView2 and the real `bridge` CLI, against the local test site. It uses
-a throw-away data folder, and the operator side is driven through Windows UI Automation. Latest run on 2026-11-30:
-**32 / 32 steps passed** (`artifacts/e2e-results.json`).
+a throw-away data folder, and the operator side is driven through Windows UI Automation. Latest full pass on
+2026-12-01: **32 / 32 steps** before step 7a was added. With 7a (33 steps), the latest run passed **30 / 33**: 7a passed. Steps 21, 22
+and 23 failed with "Access is denied" from `SendKeys`, because the Remote Desktop session was idle (`LogonUI` running) and
+Windows blocks synthetic keystrokes then. Those steps passed in the earlier run the same day, and the page grant doesn't
+touch keyboard handling. They need a rerun with an active desktop.
 
 1. An unauthenticated CLI call is rejected (exit 4).
 2. Pairing: the agent requests, the operator approves the code, and the token is stored with DPAPI and never printed.
@@ -41,6 +44,9 @@ a throw-away data folder, and the operator side is driven through Windows UI Aut
 5. Low-risk navigation runs without approval in Supervised.
 6. The snapshot flags password and token fields as sensitive and carries no value for them, and its text keeps adjacent links apart ("Home Form Contacts"). Screenshots return PNG.
 7. A fill waits for approval; Yes executes it in the real page.
+7a. **Yes to all fields on this page**: after one click, Email and the Account select are filled without prompts.
+    The API token field still asks (and is declined). The grant is listed under "Active approval grants", and once
+    **End** is pressed the next field asks again.
 8. A stale element ref from the previous page is rejected (exit 8).
 9. A destructive delete pauses; No denies it, and the record survives on the server.
 10. A GET link that mutates is classified High.
@@ -145,6 +151,23 @@ Windows notification appears and the taskbar button flashes. The notification te
 because Windows keeps a history. `DesktopNotifications` in `settings.json` turns the notifications off. Built and
 wired, and the full E2E run passes with it in place, but the notification itself hasn't been confirmed by eye: UI
 Automation can't see shell balloon notifications (not even a control balloon from PowerShell), so this needs a manual check.
+
+## Approve similar: all form fields on this page
+
+A fill or select approval card has a second button, **Yes to all fields on this page**. It approves the action and
+creates a temporary grant for the same agent, task, profile, origin, tab and **document generation**, so any
+navigation or SPA route change ends it. The grant covers fill and select on non-sensitive fields, at no higher risk
+than the approved action, for 10 minutes. Requests already waiting that the grant covers are approved at the same
+time (an agent that queued several fields with `--no-wait`). Each one is audited as `approval.covered`.
+
+What it never covers: clicks (Save, Submit, Delete), keys, credential or secret fields, other pages, other agents.
+It ends when the page changes, the task ends, the profile switches, on emergency stop, when it expires, or when the
+operator presses **End** under "Active approval grants" on the Approvals tab. That list also shows the existing
+per-control Batch and Task grants, which can now be ended early too. Emergency stop now clears all temporary grants
+(before, they survived a stop and resume).
+
+Verified by unit tests and E2E step 7a. In PROD, typing is High risk, so the grant allows High-risk fills on that
+page, and it still excludes secret fields. That's deliberate (the operator chose it for this page), but worth knowing.
 
 ## Unsupported capabilities
 

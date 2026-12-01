@@ -63,6 +63,20 @@ public sealed class RuleSet
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>Live temporary grants (created from approvals), for the operator's view.</summary>
+    public IReadOnlyList<PolicyRule> Ephemeral
+    {
+        get { lock (_gate) return _ephemeral.Where(IsLive).ToList(); }
+    }
+
+    public bool RemoveEphemeral(string ruleId)
+    {
+        bool removed;
+        lock (_gate) removed = _ephemeral.RemoveAll(r => r.Id == ruleId) > 0;
+        if (removed) Changed?.Invoke(this, EventArgs.Empty);
+        return removed;
+    }
+
     public void ClearEphemeral()
     {
         lock (_gate) _ephemeral.Clear();
@@ -97,6 +111,9 @@ public sealed class RuleSet
         if (r.ProfileIds.Count > 0 && (ctx.Profile is null || !r.ProfileIds.Contains(ctx.Profile.Id))) return false;
         if (r.AgentId is not null && r.AgentId != ctx.Agent.Id) return false;
         if (r.TaskId is not null && r.TaskId != ctx.Task?.Id) return false;
+        if (r.TabId is not null && r.TabId != ctx.Tab?.TabId) return false;
+        if (r.DocumentGeneration is { } gen && gen != ctx.Tab?.DocumentGeneration) return false;
+        if (r.ExcludeSensitive && (ctx.Element is null || ctx.Element.Sensitive)) return false;
         if (r.TargetNamePattern is not null)
         {
             var name = ctx.Element?.Name;

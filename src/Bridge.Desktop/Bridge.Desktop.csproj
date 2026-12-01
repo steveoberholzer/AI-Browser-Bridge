@@ -5,6 +5,8 @@
     <UseWPF>true</UseWPF>
     <!-- Only for the notification-area icon (TrayNotifier); WinForms types are referenced explicitly, not imported globally. -->
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- WPF owns DPI awareness via app.manifest; the WinForms analyzer suggestion does not apply. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <AssemblyName>AiBrowserBridge</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AibbStampBuild>true</AibbStampBuild>

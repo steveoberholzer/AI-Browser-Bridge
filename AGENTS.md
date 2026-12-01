@@ -36,6 +36,9 @@ in a sandbox (Codex), see "Permissions for the agent host" below before pairing.
 5. **Pending is normal.** Exit code 6 (`pendingApproval` / `awaitingOperator`) means the operator is deciding. Wait
    (`bridge action-status <id> --wait 300`) or do something else. **Never look for another route around an approval
    or a denial** (a different endpoint, a script, a keyboard shortcut, a URL that does the same thing). A denial is final for that action.
+   Filling a form: the operator can approve "all fields on this page" with one click. After that, later fills and
+   selects on the same page may run without a prompt. Don't count on it: every call can still be held or denied, and
+   it never covers clicks or secret fields.
 6. **Ask when unsure:** `bridge ask "Should I create the account too?" --options yes,no`.
 7. **Verify outcomes.** A successful click is not a saved record. Check the page or list afterwards and report what
    you actually observed, with URLs and times.

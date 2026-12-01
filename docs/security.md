@@ -69,6 +69,7 @@ restrictions · approved knowledge · the audit trail · the operator's attentio
 |---|---|---|
 | Supervised on every start, profile unconfirmed | Safe after a restart, crash or profile change | One extra click per session |
 | Medium-risk actions (typing, save) need approval in Supervised | Typing can autosave | More prompts. Use Trusted or narrow Allow rules for DEV. |
+| "Yes to all fields on this page" lets one approval cover the other fields on that page for 10 minutes | Ten prompts for one form trains operators to click Yes without reading | Fills and selects on that page run unreviewed. Clicks, keys, secret fields and other pages still prompt; the page changing, stop, task end or **End** removes it |
 | Unknown risk always needs approval (even in Trusted) | Unclassified controls are where surprises live | Prompts on custom widgets |
 | PROD/Unknown environments raise risk by one level | Mistakes cost more there | More approvals in PROD |
 | Script/CDP privileged | They can do anything the page can | Lower agent capability unless a lease is granted |

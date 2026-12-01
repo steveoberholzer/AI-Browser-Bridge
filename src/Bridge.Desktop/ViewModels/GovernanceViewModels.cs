@@ -44,6 +44,7 @@ public sealed partial class GovernanceViewModel : ObservableObject
         _selectedMode = rt.Governance.Mode;
         rt.Governance.Changed += (_, _) => _ui.Post(Refresh);
         rt.Leases.Changed += (_, _) => _ui.Post(Refresh);
+        rt.Rules.Changed += (_, _) => _ui.Post(RefreshGrants);
         rt.Approvals.Changed += (_, a) => _ui.Post(() => OnApprovalChanged(a));
         foreach (var a in rt.Approvals.Pending) Approvals.Add(new ApprovalItemViewModel(a, rt, operatorIdentity, ui));
         Refresh();
@@ -53,6 +54,26 @@ public sealed partial class GovernanceViewModel : ObservableObject
 
     public ObservableCollection<ApprovalItemViewModel> Approvals { get; } = [];
     public ObservableCollection<OverrideLease> Leases { get; } = [];
+    /// <summary>Temporary allow grants created from approvals (batch, task, page). The operator can end any of them.</summary>
+    public ObservableCollection<GrantItem> Grants { get; } = [];
+    [ObservableProperty] private bool _hasGrants;
+
+    private void RefreshGrants()
+    {
+        var live = _rt.Rules.Ephemeral.Where(r => r.Effect == PolicyEffect.Allow).ToList();
+        Grants.Clear();
+        foreach (var r in live) Grants.Add(new GrantItem(r.Id, r.Name, GrantItem.Describe(r, _rt.Clock.UtcNow)));
+        HasGrants = Grants.Count > 0;
+    }
+
+    [RelayCommand]
+    private void EndGrant(GrantItem? grant)
+    {
+        if (grant is null) return;
+        if (_rt.Rules.RemoveEphemeral(grant.Id))
+            _ = _rt.Audit.WriteAsync("policy", "grant.ended", operatorIdentity: OperatorIdentity, details: $"rule={grant.Id}; ended by operator");
+        RefreshGrants();
+    }
 
     [ObservableProperty] private OperatingMode _selectedMode;
     [ObservableProperty] private bool _isEmergencyStopped;
@@ -123,6 +144,7 @@ public sealed partial class GovernanceViewModel : ObservableObject
             _ => "until revoked",
         }));
         foreach (var a in Approvals) a.Tick();
+        if (Grants.Count > 0) RefreshGrants(); // countdowns and expiry
     }
 
     [RelayCommand]
@@ -186,6 +208,8 @@ public sealed partial class ApprovalItemViewModel : ObservableObject
     public bool RequiresTypedConfirmation => Request.RequireTypedConfirmation;
     public string TypedConfirmationPrompt => $"Critical action. Type {Request.TypedConfirmationText} to confirm. Resource: {Request.TargetDescription}";
     public bool CanWiden => Request.Risk < RiskLevel.Unknown;
+    /// <summary>Fill/select on a non-sensitive field: the operator may allow all form fields on this page for 10 minutes.</summary>
+    public bool CanAllowPage => Request.ActionType is { } t && ActionDispatcher.CanGrantPage(t, Request.Risk, Request.SensitiveTarget);
 
     [ObservableProperty] private ActionState _state;
     [ObservableProperty] private string _expiresIn = "";
@@ -225,6 +249,14 @@ public sealed partial class ApprovalItemViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void YesPage()
+    {
+        if (!CanAllowPage) return;
+        GrantScope = ApprovalGrantScope.Page;
+        Yes();
+    }
+
+    [RelayCommand]
     private void No()
     {
         if (!_rt.Approvals.Deny(Id, _operator, string.IsNullOrWhiteSpace(DenyReason) ? null : DenyReason))
@@ -256,6 +288,18 @@ public sealed partial class ApprovalItemViewModel : ObservableObject
     {
         if (_rt.Approvals.ResumeAwaiting(Id)) _rt.Dispatcher.MarkAwaiting(Request.ActionId);
         Refresh();
+    }
+}
+
+public sealed record GrantItem(string Id, string Name, string Summary)
+{
+    public static string Describe(PolicyRule r, DateTimeOffset now)
+    {
+        var name = r.TargetNamePattern is { } p ? System.Text.RegularExpressions.Regex.Unescape(p.TrimStart('^').TrimEnd('$')) : "any control";
+        var what = r.TabId is not null ? "form fields (fill/select, no secrets) on one page" : $"{string.Join("/", r.ActionTypes)} on '{name}'";
+        var bound = r.RemainingUses is { } n ? $"{n} use{(n == 1 ? "" : "s")} left" : r.Scope == RuleScope.Task ? "until the task ends" : "";
+        var left = r.ExpiresUtc is { } e && e > now ? $"expires in {e - now:mm\\:ss}" : "";
+        return string.Join(" · ", new[] { what, r.OriginPattern ?? "", "max risk " + r.MaxRisk, bound, left }.Where(s => s.Length > 0));
     }
 }
 

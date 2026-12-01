@@ -48,6 +48,7 @@ public sealed class FakeBrowserController : IBrowserController
             new SnapshotElement { Ref = "e4", Tag = "input", Role = "textbox", Name = "Password", Type = "password", Sensitive = true },
             new SnapshotElement { Ref = "e5", Tag = "a", Role = "link", Name = "Contacts", Href = "http://127.0.0.1:5199/contacts.html" },
             new SnapshotElement { Ref = "e6", Tag = "div", Role = "button", Name = "Frobnicate" },
+            new SnapshotElement { Ref = "e7", Tag = "input", Role = "textbox", Name = "First name", Type = "text" },
         ];
         _tabs[id] = t;
         return t;

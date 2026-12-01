@@ -194,6 +194,25 @@ try {
         $r.Exit -eq 0 -and $v -eq "Hopper"
     }
 
+    Step "Yes to all fields on this page: other fields need no prompt; secrets and clicks still do; End stops it" {
+        $h = Start-BridgeAsync @("fill", "--label", "First name", "--value", "Grace", "--intent", "page grant", "--wait", "60")
+        Invoke-Ui "ApproveYesPage" 20
+        $first = Wait-Bridge $h
+        $email = Bridge @("fill", "--label", "Email", "--value", "grace@example.test", "--wait", "10")
+        $account = Bridge @("select", "--label", "Account", "--value", "Contoso", "--wait", "10")
+        $h = Start-BridgeAsync @("fill", "--label", "API token", "--value", "not-a-real-token", "--wait", "60")
+        Invoke-Ui "ApproveNo" 20
+        $secret = Wait-Bridge $h
+        $listed = [bool](Find-Ui "EndGrant" 5)
+        Invoke-Ui "EndGrant"
+        $h = Start-BridgeAsync @("fill", "--label", "Notes", "--value", "after end", "--wait", "60")
+        Invoke-Ui "ApproveNo" 20
+        $ended = Wait-Bridge $h
+        $vals = (Bridge @("snapshot")).Json.result.elements
+        $first.Exit -eq 0 -and $email.Exit -eq 0 -and $account.Exit -eq 0 -and $secret.Exit -eq 5 -and $listed -and $ended.Exit -eq 5 -and
+            ($vals | Where-Object { $_.name -eq "Email" }).value -eq "grace@example.test"
+    }
+
     Step "Stale element reference from an older page is rejected (exit 8)" {
         $ref = ((Bridge @("snapshot")).Json.result.elements | Where-Object { $_.name -eq "Save" }).ref
         Bridge @("navigate", "$Site/contacts.html", "--wait", "10") | Out-Null
