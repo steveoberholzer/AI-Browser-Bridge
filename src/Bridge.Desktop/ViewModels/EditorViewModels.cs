@@ -24,6 +24,22 @@ public sealed partial class ProfileEditViewModel : ObservableObject
     public BrowserProfile? Existing { get; }
     public IReadOnlyList<EnvironmentKind> Environments { get; } = [EnvironmentKind.Dev, EnvironmentKind.Uat, EnvironmentKind.Prod, EnvironmentKind.Unknown];
 
+    /// <summary>Templates are offered only when creating a profile; editing never silently replaces origins.</summary>
+    public bool IsNew => Existing is null;
+    public IReadOnlyList<ProfileTemplate> Templates => ProfileTemplates.All;
+    [ObservableProperty] private ProfileTemplate? _template;
+
+    /// <summary>Fills origins and home page from the template; the name only if still empty. The environment is never set.</summary>
+    partial void OnTemplateChanged(ProfileTemplate? value)
+    {
+        if (value is null) return;
+        AllowedOrigins = string.Join(System.Environment.NewLine, value.AllowedOrigins);
+        HomeUrl = value.HomeUrl;
+        if (string.IsNullOrWhiteSpace(DisplayName) && value.Name != "Blank")
+            DisplayName = string.IsNullOrWhiteSpace(Customer) ? value.Name : $"{Customer.Trim()} - {value.Name}";
+        Error = null;
+    }
+
     [ObservableProperty] private string _displayName;
     [ObservableProperty] private string _customer;
     [ObservableProperty] private EnvironmentKind _environment;

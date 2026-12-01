@@ -127,6 +127,13 @@ public partial class App : Application
             new SqlitePolicyStore(db, clock), operatorChannel, new GovernanceSettings(), _logs!);
         var rt = _runtime;
         rt.Leases.Restrictions = OrgRestrictions.Load(log);
+        // Cross-origin frame content is visible to agents only for origins the active profile allows (and org restrictions don't prohibit).
+        browser.FrameOriginAllowed = origin =>
+        {
+            var profile = rt.Governance.Profile;
+            if (profile is null || OriginUtil.InList(origin, rt.Leases.Restrictions.ProhibitedOriginPatterns)) return false;
+            return profile.AllowedOrigins.Count == 0 || OriginUtil.InList(origin, profile.AllowedOrigins);
+        };
 
         // Cross-component wiring
         browser.RecorderEvent += (_, raw) =>

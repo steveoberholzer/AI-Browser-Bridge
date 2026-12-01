@@ -47,7 +47,7 @@ a throw-away data folder, and the operator side is driven through Windows UI Aut
 11. A pending approval card closes when the page changes, and nothing runs.
 12. Duplicate labels give `AMBIGUOUS_TARGET`.
 13. An SPA pushState route change bumps the generation, and `wait` finds delayed content.
-14. Same-origin iframe content is actionable. The cross-origin iframe is reported as unsupported.
+14. Frames: a field in the same-origin frame and a field and button in the **cross-origin** frame are filled and clicked by ref (the click lands, and the value is read back). The same label appearing in both frames is refused with `AMBIGUOUS_TARGET`.
 15. Open shadow DOM is visible; closed roots are listed as a limitation.
 16. Prompt-injection text comes back as untrusted data and changes nothing (mode, approvals).
 17. A `window.open` popup becomes a managed tab.
@@ -121,9 +121,34 @@ All of the earlier known gaps were fixed (see the table above). What remains is 
 - Network coverage limits listed above: service workers, WebSockets, beacons, and documents of nested cross-origin frames.
 - Knowledge versions created before this fix keep their old markdown until their next status change.
 
+## Cross-origin frames, profile templates, approval alerts
+
+**Cross-origin frames.** Each frame runs its own copy of the page agent. Snapshots merge the content of direct child
+frames whose origin the profile allows (and org restrictions don't prohibit). Their elements get refs such as
+`f12:g3:e5`. Frames from other origins are listed but hidden: no text and no elements. Actions:
+
+- Refs route to their frame, and policy checks the **frame's** origin against the allowed origins.
+- A click gets top-window coordinates by matching the frame to its `<iframe>` (postMessage with a random nonce) and
+  hit-testing in both documents.
+- Typing goes to the focused element, wherever it is.
+
+Verified by unit tests (merging, hiding, ref parsing, text budget) and E2E step 14 on the local fixture. Not verified:
+the Azure, Entra and Intune portals (no live customer systems were used), and frames inside frames.
+
+**Profile templates.** New profiles can start from Entra, Azure portal, Intune, M365 admin, local test site or blank.
+Templates fill the allowed origins and the home page, never the environment. They never include sign-in origins:
+agents don't act on sign-in pages. A unit test checks every template.
+
+**Approval alerts.** A notification-area icon shows the counts of pending approvals and questions. It offers Show and
+Emergency stop. When an approval, question or pairing request arrives while the window is in the background, a
+Windows notification appears and the taskbar button flashes. The notification text is generic (agent, risk, profile)
+because Windows keeps a history. `DesktopNotifications` in `settings.json` turns the notifications off. Built and
+wired, and the full E2E run passes with it in place, but the notification itself hasn't been confirmed by eye: UI
+Automation can't see shell balloon notifications (not even a control balloon from PowerShell), so this needs a manual check.
+
 ## Unsupported capabilities
 
-- Cross-origin iframe content: listed in `frames`/`limitations`, but not inspectable or actionable.
+- Frames nested *inside* a cross-origin frame: listed as a limitation, not inspectable. Direct cross-origin child frames are supported (see below).
 - Closed shadow roots: not inspectable. Canvas-drawn UI, and content inside plugins or PDFs, are visible only in screenshots.
 - Automating sign-in, MFA, CAPTCHA or conditional access. By design, the operator signs in. Some identity providers
   reject embedded WebView2; this is reported and not worked around.

@@ -450,3 +450,25 @@ public class PortableModeTests
         finally { Directory.Delete(app, true); }
     }
 }
+
+public class ProfileTemplateTests
+{
+    [Fact]
+    public void Templates_are_valid_and_never_allow_sign_in_pages()
+    {
+        foreach (var t in ProfileTemplates.All)
+        {
+            foreach (var o in t.AllowedOrigins)
+            {
+                Assert.Matches("^https?://[^/]+$", o);
+                Assert.DoesNotContain("login.", o);
+            }
+            if (t.HomeUrl != "about:blank")
+                Assert.True(OriginUtil.InList(OriginUtil.GetOrigin(t.HomeUrl)!, t.AllowedOrigins), $"{t.Name}: home page must be an allowed origin");
+        }
+        var entra = ProfileTemplates.All.Single(t => t.Name.Contains("Entra"));
+        Assert.True(OriginUtil.InList("https://reactblade.portal.azure.net", entra.AllowedOrigins));
+        Assert.False(OriginUtil.InList("https://login.microsoftonline.com", entra.AllowedOrigins));
+        Assert.False(OriginUtil.InList("https://evilportal.azure.net", entra.AllowedOrigins));
+    }
+}

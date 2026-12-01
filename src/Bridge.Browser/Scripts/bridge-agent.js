@@ -318,7 +318,7 @@
     return {
       ref: d.ref, tag: d.tag, role: d.role, name: d.name, inputType: d.type, href: d.href,
       formAction: form ? form.action : null, formMethod: form ? (form.getAttribute('method') || 'get').toLowerCase() : null,
-      testId: d.testId, frameUrl: c.ctx.frameUrl || null, inShadowRoot: d.inShadowRoot, visible: isVisible(el),
+      testId: d.testId, frameUrl: c.ctx.frameUrl || (window !== window.top ? location.href : null), inShadowRoot: d.inShadowRoot, visible: isVisible(el),
       enabled: !d.disabled, sensitive: d.sensitive, riskHint: el.closest('[data-bridge-risk]') ? el.closest('[data-bridge-risk]').getAttribute('data-bridge-risk') : null,
       matchCount: matchCount, currentValue: d.sensitive ? null : d.value || null,
     };
@@ -578,9 +578,57 @@
     if (el && el.tagName && el.tagName !== 'TEXTAREA') post('key', el, 'Enter');
   }, true);
 
+  // ---- Locating a cross-origin child frame from the top document (for click coordinates).
+  // The host asks the child frame to announce itself with a random nonce; the top document matches the message's
+  // source window to one of its <iframe> elements. Only direct children of the top document are matched.
+  const frameProbes = new Map(); // nonce -> WeakRef(iframe element)
+  function allFrameElements(root, out) {
+    for (const el of root.querySelectorAll('iframe,frame')) out.push(el);
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) allFrameElements(el.shadowRoot, out);
+    return out;
+  }
+  if (window === window.top) {
+    window.addEventListener('message', e => {
+      const d = e.data;
+      if (!d || typeof d !== 'object' || typeof d.__aibbFrameProbe !== 'string' || !/^[a-f0-9]{32}$/.test(d.__aibbFrameProbe)) return;
+      const el = allFrameElements(document, []).find(f => { try { return f.contentWindow === e.source; } catch (_) { return false; } });
+      if (el) frameProbes.set(d.__aibbFrameProbe, new WeakRef(el));
+      e.stopImmediatePropagation(); // not page traffic: keep it away from page handlers
+    }, true);
+  }
+  function announce(nonce) {
+    if (window === window.top || window.parent !== window.top) return { ok: false };
+    window.parent.postMessage({ __aibbFrameProbe: nonce }, '*');
+    return { ok: true };
+  }
+  // Viewport position of the frame's content box in the top document; optionally scrolls it into view first.
+  function frameRect(nonce, scrollIntoView) {
+    const wr = frameProbes.get(nonce);
+    const el = wr && wr.deref();
+    if (!el || !el.isConnected) return { error: 'ELEMENT_NOT_FOUND', message: 'The frame could not be located in the page.' };
+    if (scrollIntoView) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const left = r.left + el.clientLeft + (parseFloat(cs.paddingLeft) || 0);
+    const top = r.top + el.clientTop + (parseFloat(cs.paddingTop) || 0);
+    return { ok: true, x: left, y: top, width: r.width, height: r.height, visible: isVisible(el) };
+  }
+  // Hit test in the top document: is the point over this frame (not covered by an overlay)?
+  function frameHit(nonce, x, y) {
+    const wr = frameProbes.get(nonce);
+    const el = wr && wr.deref();
+    const hit = document.elementFromPoint(x, y);
+    let h = hit;
+    while (h && h.shadowRoot) { const inner = h.shadowRoot.elementFromPoint(x, y); if (!inner || inner === h) break; h = inner; }
+    const ok = !!el && (h === el || hit === el);
+    frameProbes.delete(nonce);
+    return { ok: true, hit: ok, obscuredBy: ok ? null : (h ? h.tagName.toLowerCase() + (h.id ? '#' + h.id : '') : 'nothing') };
+  }
+
   const api = Object.freeze({
     version: 1,
     setGeneration, snapshot, resolve, prepareClick, domClick, focusAndClear, setValue, commit, select, focus, scroll, inspect, sanitisedHtml, waitState,
+    announce, frameRect, frameHit,
     setRecording: on => { recording = !!on; return recording; },
     isRecording: () => recording,
   });

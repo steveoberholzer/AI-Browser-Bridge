@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Input;
 using Bridge.AgentCli;
+using Bridge.Browser;
 using Bridge.Audit;
 using Bridge.Core.Api;
 using Bridge.Core.Models;
@@ -508,5 +509,69 @@ public class CliTests
             Environment.SetEnvironmentVariable("AIBB_AGENT", null);
             try { Directory.Delete(dir, true); } catch (IOException) { }
         }
+    }
+}
+
+public class FrameSnapshotTests
+{
+    private static TabSnapshot Top() => new()
+    {
+        TabId = "tab-1", DocumentGeneration = 3, Url = "https://portal.contoso.com/", Origin = "https://portal.contoso.com", Text = "Top text",
+        Elements = [new SnapshotElement { Ref = "g3:e1", Tag = "button", Name = "Top" }],
+        Frames =
+        [
+            new FrameInfo { Path = "blade", Url = "https://ext.contoso.net/blade", CrossOrigin = true, Supported = false },
+            new FrameInfo { Path = "ad", Url = "https://ads.example/x", CrossOrigin = true, Supported = false },
+        ],
+        Limitations = [FrameSnapshots.OldCrossOriginLimitation],
+    };
+
+    [Fact]
+    public void Frame_refs_round_trip_and_reject_lookalikes()
+    {
+        Assert.True(FrameSnapshots.TryParseRef("f42:g3:e7", out var id, out var inner));
+        Assert.Equal(42u, id);
+        Assert.Equal("g3:e7", inner);
+        Assert.False(FrameSnapshots.TryParseRef("g3:e7", out _, out _));
+        Assert.False(FrameSnapshots.TryParseRef("f42:g3:e7;alert(1)", out _, out _));
+        Assert.False(FrameSnapshots.TryParseRef("fx:g3:e7", out _, out _));
+        Assert.False(FrameSnapshots.TryParseRef(null, out _, out _));
+    }
+
+    [Fact]
+    public void Allowed_cross_origin_frames_are_merged_and_others_hidden()
+    {
+        var parts = new List<FramePart>
+        {
+            new(7, "https://ext.contoso.net/blade", "Blade text", [new SnapshotElement { Ref = "g3:e1", Tag = "input", Label = "User name" }]),
+            new(8, "https://ads.example/x", "Buy now", [new SnapshotElement { Ref = "g3:e1", Tag = "a", Name = "Buy" }]),
+            new(9, "https://portal.contoso.com/same", "Same origin", [new SnapshotElement { Ref = "g3:e5", Tag = "a" }]),
+            new(10, "about:blank", "", []),
+        };
+        var merged = FrameSnapshots.Merge(Top(), parts, o => o == "https://ext.contoso.net", 10_000);
+
+        Assert.Contains(merged.Elements, e => e.Ref == "f7:g3:e1" && e.Frame == "f7" && e.Label == "User name");
+        Assert.DoesNotContain(merged.Elements, e => e.Ref.StartsWith("f8:") || e.Ref.StartsWith("f9:") || e.Ref.StartsWith("f10:"));
+        Assert.Contains("Blade text", merged.Text);
+        Assert.DoesNotContain("Buy now", merged.Text);
+        Assert.True(merged.Frames.Single(f => f.Path == "blade").Supported);
+        Assert.False(merged.Frames.Single(f => f.Path == "ad").Supported);
+        Assert.False(merged.Frames.Single(f => f.Path == "f8").Supported);
+        Assert.DoesNotContain(FrameSnapshots.OldCrossOriginLimitation, merged.Limitations);
+        Assert.Contains(merged.Limitations, l => l.Contains("https://ads.example") && l.Contains("hidden"));
+    }
+
+    [Fact]
+    public void Without_an_origin_rule_every_cross_origin_frame_stays_hidden_and_text_budget_holds()
+    {
+        var parts = new List<FramePart> { new(7, "https://ext.contoso.net/blade", "Blade text", [new SnapshotElement { Ref = "g3:e1", Tag = "input" }]) };
+        var hiddenAll = FrameSnapshots.Merge(Top(), parts, null, 10_000);
+        Assert.Single(hiddenAll.Elements);
+        Assert.DoesNotContain("Blade text", hiddenAll.Text);
+
+        var big = new List<FramePart> { new(7, "https://ext.contoso.net/blade", new string('x', 5000), []) };
+        var bounded = FrameSnapshots.Merge(Top(), big, _ => true, 1000);
+        Assert.True(bounded.Text.Length <= 1000);
+        Assert.True(bounded.TextTruncated);
     }
 }

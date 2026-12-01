@@ -14,6 +14,7 @@ namespace Bridge.Desktop;
 public partial class MainWindow : Window
 {
     private MainViewModel? _vm;
+    private TrayNotifier? _tray;
 
     public MainWindow()
     {
@@ -69,18 +70,36 @@ public partial class MainWindow : Window
         vm.Browser.TabAdded += (_, t) => Dispatcher.Invoke(() => AddTabView(t));
         vm.Browser.TabRemoved += (_, t) => Dispatcher.Invoke(() => BrowserHost.Children.Remove(t.View));
         vm.Browser.ActiveTabChanged += (_, t) => Dispatcher.Invoke(() => ShowTab(t));
-        vm.Governance.ApprovalArrived += (_, _) => Dispatcher.BeginInvoke(() =>
+        _tray = new TrayNotifier(this, () => { if (vm.Governance.EmergencyStopCommand.CanExecute(null)) vm.Governance.EmergencyStopCommand.Execute(null); })
         {
-            if (!vm.IsPanelVisible) vm.IsPanelVisible = true;
-            SidePanel.SelectedItem = ApprovalsTab;
+            NotificationsEnabled = vm.DesktopNotifications,
+        };
+        Closed += (_, _) => { _tray?.Dispose(); _tray = null; };
+        void UpdateTray() => _tray?.SetStatus(vm.Governance.PendingApprovalCount, vm.Chat.Questions.Count);
+        vm.Governance.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.Governance.PendingApprovalCount)) UpdateTray(); };
+        vm.Chat.Questions.CollectionChanged += (_, _) => UpdateTray();
+
+        void ShowApprovals() { if (!vm.IsPanelVisible) vm.IsPanelVisible = true; SidePanel.SelectedItem = ApprovalsTab; }
+        void ShowChat() { if (!vm.IsPanelVisible) vm.IsPanelVisible = true; SidePanel.SelectedItem = ChatTab; }
+        void ShowPairing() { if (!vm.IsPanelVisible) vm.IsPanelVisible = true; SidePanel.SelectedItem = DiagnosticsTab; AgentsTab.IsSelected = true; }
+        vm.Governance.ApprovalArrived += (_, item) => Dispatcher.BeginInvoke(() =>
+        {
+            ShowApprovals();
+            // Generic text only (agent, risk, profile): Windows keeps notification history, so no page content or values.
+            _tray?.Notify("Approval needed",
+                $"{item.Request.AgentName} is waiting for your approval ({item.Request.Risk} risk, profile {item.Request.ProfileName}).", ShowApprovals);
             FlashIfInactive();
         });
-        vm.Chat.QuestionArrived += (_, _) => Dispatcher.BeginInvoke(() => { if (vm.Governance.PendingApprovalCount == 0) SidePanel.SelectedItem = ChatTab; FlashIfInactive(); });
+        vm.Chat.QuestionArrived += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (vm.Governance.PendingApprovalCount == 0) ShowChat();
+            _tray?.Notify("Question from an agent", "An agent has asked you a question. Answer it in the Chat tab.", ShowChat);
+            FlashIfInactive();
+        });
         vm.Agents.PairingArrived += (_, _) => Dispatcher.BeginInvoke(() =>
         {
-            if (!vm.IsPanelVisible) vm.IsPanelVisible = true;
-            SidePanel.SelectedItem = DiagnosticsTab;
-            AgentsTab.IsSelected = true;
+            ShowPairing();
+            _tray?.Notify("Pairing request", "An agent wants to pair. Check its code under Diagnostics > Agents before approving.", ShowPairing);
             FlashIfInactive();
         });
         UpdateChrome();
@@ -90,7 +109,7 @@ public partial class MainWindow : Window
     {
         if (IsActive) return;
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-        Activate(); // the OS may only flash the taskbar button; that is intended
+        Activate(); // Windows normally refuses focus stealing and flashes the taskbar button instead; that is intended
     }
 
     private void AddTabView(BrowserTab tab)

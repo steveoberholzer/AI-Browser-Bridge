@@ -3,11 +3,17 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <!-- Only for the notification-area icon (TrayNotifier); WinForms types are referenced explicitly, not imported globally. -->
+    <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>AiBrowserBridge</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AibbStampBuild>true</AibbStampBuild>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\logo-256.png" />

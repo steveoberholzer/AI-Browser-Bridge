@@ -37,6 +37,13 @@ public sealed class BrowserOptions
 /// </summary>
 public sealed class WebViewBrowserController : IBrowserController
 {
+    /// <summary>
+    /// Decides whether a cross-origin child frame's content is shown to agents (set by the app from the active
+    /// profile's allowed origins and org restrictions). Null: cross-origin frames stay hidden (safe default).
+    /// Actions on frame elements are additionally checked by policy against the frame's own origin.
+    /// </summary>
+    public Func<string, bool>? FrameOriginAllowed { get; set; }
+
     private readonly Dispatcher _ui;
     private readonly IBrowserHostPrompts _prompts;
     private readonly ILogger _log;
@@ -527,11 +534,59 @@ public sealed class WebViewBrowserController : IBrowserController
 
     private static string J(object? o) => JsonSerializer.Serialize(o, BridgeJson.Options);
 
-    private async Task<JsonElement> Agent(BrowserTab tab, string call)
+    private Task<JsonElement> Agent(BrowserTab tab, string call)
     {
         var core = tab.Core ?? throw new BridgeException(ErrorCodes.BrowserUnavailable, "Tab is not initialised.", 503);
+        return AgentCall(js => core.ExecuteScriptAsync(js), call);
+    }
+
+    /// <summary>Calls the page agent inside a child frame (bounded: a frame that is loading may not answer).</summary>
+    private static Task<JsonElement> FrameAgent(CoreWebView2Frame frame, string call) =>
+        AgentCall(async js =>
+        {
+            var run = frame.ExecuteScriptAsync(js);
+            if (await Task.WhenAny(run, Task.Delay(5000)) != run)
+                throw new BridgeException(ErrorCodes.Timeout, "The frame did not respond (it may still be loading).", 504, retryable: true);
+            return await run;
+        }, call);
+
+    /// <summary>Routes a call for an element ref to the frame the ref belongs to ("f{id}:g..:e..") or the top document.</summary>
+    private Task<JsonElement> AgentFor(BrowserTab tab, string? reference, Func<string?, string> call) =>
+        FrameSnapshots.TryParseRef(reference, out var frameId, out var inner)
+            ? FrameAgent(RequireFrame(tab, frameId), call(inner))
+            : Agent(tab, call(reference));
+
+    private static CoreWebView2Frame RequireFrame(BrowserTab tab, uint frameId)
+    {
+        foreach (var f in tab.Frames.ToList())
+        {
+            try { if (f.FrameId == frameId) return f; }
+            catch (Exception) { /* destroyed frame */ }
+        }
+        throw new BridgeException(ErrorCodes.StaleElement, "The frame this element belonged to no longer exists. Take a fresh snapshot.", 409);
+    }
+
+    /// <summary>Cross-origin child frames whose content agents may use, with their ids.</summary>
+    private List<(uint Id, CoreWebView2Frame Frame)> AgentFrames(BrowserTab tab)
+    {
+        var list = new List<(uint, CoreWebView2Frame)>();
+        if (FrameOriginAllowed is null) return list;
+        foreach (var f in tab.Frames.ToList())
+        {
+            try { if (f.IsDestroyed() == 0) list.Add((f.FrameId, f)); }
+            catch (Exception) { }
+        }
+        return list;
+    }
+
+    private bool FrameUsable(BrowserTab tab, string? frameUrl) =>
+        frameUrl is not null && FrameSnapshots.IsCrossOrigin(tab.Info.Origin, frameUrl) && FrameOriginAllowed?.Invoke(OriginUtil.GetOrigin(frameUrl)) == true;
+
+    private static async Task<JsonElement> AgentCall(Func<string, Task<string>> exec, string call)
+    {
         string raw;
-        try { raw = await core.ExecuteScriptAsync($"(() => {{ if (!window.__aibb) return {{ error: 'SCRIPT_ERROR', message: 'Bridge page agent is not available in this document.' }}; return window.__aibb.{call}; }})()"); }
+        try { raw = await exec($"(() => {{ if (!window.__aibb) return {{ error: 'SCRIPT_ERROR', message: 'Bridge page agent is not available in this document.' }}; return window.__aibb.{call}; }})()"); }
+        catch (BridgeException) { throw; }
         catch (Exception ex) { throw new BridgeException(ErrorCodes.ScriptError, "Page script failed: " + ex.Message, 500); }
         var el = JsonDocument.Parse(raw).RootElement.Clone();
         if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty("error", out var err))
@@ -554,14 +609,32 @@ public sealed class WebViewBrowserController : IBrowserController
         var gen = tab.Generation;
         var el = await Agent(tab, $"snapshot({gen}, {maxTextLength})");
         var elements = el.GetProperty("elements").Deserialize<List<SnapshotElement>>(BridgeJson.Options) ?? [];
-        elements = elements.Select(e => e with { Value = e.Sensitive ? null : Redactor.RedactText(e.Value), Href = Redactor.RedactUrl(e.Href) }).ToList();
         var url = el.GetProperty("url").GetString() ?? tab.Url;
-        return new TabSnapshot
+        var top = new TabSnapshot
         {
-            TabId = tabId, DocumentGeneration = gen, Url = Redactor.RedactUrl(url) ?? "", Origin = OriginUtil.GetOrigin(url), Title = el.GetProperty("title").GetString() ?? "",
-            Text = Redactor.RedactText(el.GetProperty("text").GetString()) ?? "", TextTruncated = el.GetProperty("textTruncated").GetBoolean(), Elements = elements,
+            TabId = tabId, DocumentGeneration = gen, Url = url, Origin = OriginUtil.GetOrigin(url), Title = el.GetProperty("title").GetString() ?? "",
+            Text = el.GetProperty("text").GetString() ?? "", TextTruncated = el.GetProperty("textTruncated").GetBoolean(), Elements = elements,
             Frames = el.GetProperty("frames").Deserialize<List<FrameInfo>>(BridgeJson.Options) ?? [],
             Limitations = el.GetProperty("limitations").Deserialize<List<string>>() ?? [], CapturedUtc = DateTimeOffset.UtcNow,
+        };
+        // Cross-origin child frames run their own copy of the page agent (injected into every frame).
+        var parts = new List<FramePart>();
+        foreach (var (id, frame) in AgentFrames(tab))
+        {
+            try
+            {
+                var f = await FrameAgent(frame, $"snapshot({gen}, {maxTextLength})");
+                parts.Add(new FramePart(id, f.GetProperty("url").GetString() ?? "", f.GetProperty("text").GetString() ?? "",
+                    f.GetProperty("elements").Deserialize<List<SnapshotElement>>(BridgeJson.Options) ?? []));
+            }
+            catch (BridgeException ex) { _log.LogDebug("Frame {Id} snapshot skipped: {Message}", id, ex.Message); }
+        }
+        var merged = FrameSnapshots.Merge(top, parts, FrameOriginAllowed, maxTextLength);
+        return merged with
+        {
+            Url = Redactor.RedactUrl(merged.Url) ?? "",
+            Text = Redactor.RedactText(merged.Text) ?? "",
+            Elements = merged.Elements.Select(e => e with { Value = e.Sensitive ? null : Redactor.RedactText(e.Value), Href = Redactor.RedactUrl(e.Href) }).ToList(),
         };
     });
 
@@ -609,10 +682,55 @@ public sealed class WebViewBrowserController : IBrowserController
         var tab = RequireTab(tabId);
         if (tab.Generation != expectedGeneration)
             throw new BridgeException(ErrorCodes.StaleState, "The page changed while resolving the target.", 409, retryable: true);
-        var el = await Agent(tab, $"resolve({J(target)}, {tab.Generation})");
-        var info = el.GetProperty("element").Deserialize<ElementInfo>(BridgeJson.Options)!;
+        var info = await ResolveIn(tab, target, tab.Generation);
         return info with { CurrentValue = info.Sensitive ? null : Redactor.RedactText(info.CurrentValue), Href = info.Href, FrameUrl = info.FrameUrl };
     });
+
+    /// <summary>
+    /// Resolves a target in the top document and in cross-origin frames agents may use. A ref goes straight to its
+    /// frame. Other targets are searched everywhere; a match in more than one place is AMBIGUOUS_TARGET (never a guess).
+    /// </summary>
+    private async Task<ElementInfo> ResolveIn(BrowserTab tab, ElementTarget target, long gen)
+    {
+        if (FrameSnapshots.TryParseRef(target.Ref, out var frameId, out var inner))
+        {
+            var fe = await FrameAgent(RequireFrame(tab, frameId), $"resolve({J(target with { Ref = inner })}, {gen})");
+            var fi = fe.GetProperty("element").Deserialize<ElementInfo>(BridgeJson.Options)!;
+            if (!FrameUsable(tab, fi.FrameUrl))
+                throw new BridgeException(ErrorCodes.OriginNotAllowed, "That frame's origin is not available to agents in this profile.", 403);
+            return fi with { Ref = FrameSnapshots.Prefix(frameId) + fi.Ref };
+        }
+
+        var found = new List<ElementInfo>();
+        BridgeException? notFound = null;
+        try
+        {
+            var el = await Agent(tab, $"resolve({J(target)}, {gen})");
+            found.Add(el.GetProperty("element").Deserialize<ElementInfo>(BridgeJson.Options)!);
+        }
+        catch (BridgeException ex) when (ex.Code == ErrorCodes.ElementNotFound) { notFound = ex; }
+        if (target.Ref is not null) return found.Count > 0 ? found[0] : throw notFound!;
+
+        foreach (var (id, frame) in AgentFrames(tab))
+        {
+            try
+            {
+                var fe = await FrameAgent(frame, $"resolve({J(target with { Index = null })}, {gen})");
+                var fi = fe.GetProperty("element").Deserialize<ElementInfo>(BridgeJson.Options)!;
+                if (FrameUsable(tab, fi.FrameUrl)) found.Add(fi with { Ref = FrameSnapshots.Prefix(id) + fi.Ref });
+            }
+            catch (BridgeException ex) when (ex.Code == ErrorCodes.AmbiguousTarget)
+            {
+                throw new BridgeException(ErrorCodes.AmbiguousTarget, "Several elements in a frame match. Take a snapshot and use a ref (frame refs start with f<id>:).", 409);
+            }
+            catch (BridgeException) { /* not found or frame busy: nothing from this frame */ }
+        }
+        if (found.Count == 1) return found[0];
+        if (found.Count == 0) throw notFound ?? new BridgeException(ErrorCodes.ElementNotFound, "No element matches the target.", 404);
+        throw new BridgeException(ErrorCodes.AmbiguousTarget,
+            $"{found.Count} elements match across the page and its frames. Use a ref from a snapshot (frame refs start with f<id>:).", 409,
+            details: JsonSerializer.SerializeToElement(found.Select(f => new { f.Ref, f.Role, f.Name, frameUrl = Redactor.RedactUrl(f.FrameUrl) }), BridgeJson.Options));
+    }
 
     // ------------------------------------------------------------------ actions
 
@@ -654,17 +772,17 @@ public sealed class WebViewBrowserController : IBrowserController
             case ActionType.Select:
             {
                 var values = action.Values ?? [action.Value!];
-                var r = await Agent(tab, $"select({J(resolved!.Ref)}, {gen}, {J(values)})");
+                var r = await AgentFor(tab, resolved!.Ref, x => $"select({J(x)}, {gen}, {J(values)})");
                 return ActionExecutionResult.Ok(r, tab.Info);
             }
             case ActionType.Key:
-                if (resolved is not null) await Agent(tab, $"focus({J(resolved.Ref)}, {gen})");
+                if (resolved is not null) await AgentFor(tab, resolved.Ref, x => $"focus({J(x)}, {gen})");
                 await SendKey(core, action.Key!, action.Modifiers);
                 await SettleAfterInput(tab, ct);
                 return ActionExecutionResult.Ok(null, tab.Info);
             case ActionType.Scroll:
             {
-                var r = await Agent(tab, $"scroll({J(resolved?.Ref)}, {gen}, {action.DeltaX ?? 0}, {action.DeltaY ?? 0})");
+                var r = await AgentFor(tab, resolved?.Ref, x => $"scroll({J(x)}, {gen}, {action.DeltaX ?? 0}, {action.DeltaY ?? 0})");
                 return ActionExecutionResult.Ok(r, tab.Info);
             }
             case ActionType.Wait:
@@ -676,7 +794,7 @@ public sealed class WebViewBrowserController : IBrowserController
             }
             case ActionType.Inspect:
             {
-                var r = await Agent(tab, $"inspect({J(resolved!.Ref)}, {gen})");
+                var r = await AgentFor(tab, resolved!.Ref, x => $"inspect({J(x)}, {gen})");
                 return ActionExecutionResult.Ok(r, tab.Info);
             }
             case ActionType.ExecuteScript:
@@ -729,10 +847,19 @@ public sealed class WebViewBrowserController : IBrowserController
         }
         else
         {
-            var prep = await Agent(tab, $"prepareClick({J(resolved.Ref)}, {gen})");
-            if (prep.GetProperty("obscured").GetBoolean())
-                return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable, $"Element is covered by {prep.GetProperty("obscuredBy").GetString()}; nothing was clicked.");
-            x = prep.GetProperty("x").GetDouble(); y = prep.GetProperty("y").GetDouble();
+            if (FrameSnapshots.TryParseRef(resolved.Ref, out var frameId, out var inner))
+            {
+                var point = await FramePoint(tab, RequireFrame(tab, frameId), inner, gen, ct);
+                if (point.Error is not null) return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable, point.Error);
+                (x, y) = (point.X, point.Y);
+            }
+            else
+            {
+                var prep = await Agent(tab, $"prepareClick({J(resolved.Ref)}, {gen})");
+                if (prep.GetProperty("obscured").GetBoolean())
+                    return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable, $"Element is covered by {prep.GetProperty("obscuredBy").GetString()}; nothing was clicked.");
+                x = prep.GetProperty("x").GetDouble(); y = prep.GetProperty("y").GetDouble();
+            }
         }
         var genBefore = tab.Generation;
         var nav = tab.ExpectNavigation();
@@ -747,7 +874,7 @@ public sealed class WebViewBrowserController : IBrowserController
         {
             _log.LogWarning(ex, "CDP click failed; falling back to DOM click");
             if (resolved is null) return ActionExecutionResult.Fail(ErrorCodes.BrowserUnavailable, "Input dispatch failed.", uncertain: true);
-            await Agent(tab, $"domClick({J(resolved.Ref)}, {gen})");
+            await AgentFor(tab, resolved.Ref, x => $"domClick({J(x)}, {gen})");
         }
         // A click may start a document load: wait briefly for it to start, then for it to finish (bounded).
         // Same-document changes (SPA pushState, fragments) bump the generation but never raise NavigationCompleted.
@@ -763,10 +890,41 @@ public sealed class WebViewBrowserController : IBrowserController
         return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { clicked = true, x, y, navigated = tab.Generation != genBefore }), tab.Info);
     }
 
+    /// <summary>
+    /// Top-viewport click point for an element inside a cross-origin child frame: the frame announces itself to the top
+    /// document (postMessage with a random nonce), the top document reports where that iframe is, and the frame reports
+    /// the element position inside it. Both documents hit-test, so overlays in either one stop the click.
+    /// </summary>
+    private async Task<(double X, double Y, string? Error)> FramePoint(BrowserTab tab, CoreWebView2Frame frame, string inner, long gen, CancellationToken ct)
+    {
+        var nonce = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        var announced = await FrameAgent(frame, $"announce({J(nonce)})");
+        if (!announced.TryGetProperty("ok", out var ok) || !ok.GetBoolean())
+            return (0, 0, "Only frames placed directly in the page can be clicked; this frame is nested inside another frame.");
+        JsonElement rect = default;
+        for (var i = 0; i < 20; i++)
+        {
+            await Task.Delay(50, ct);
+            try { rect = await Agent(tab, $"frameRect({J(nonce)}, true)"); break; }
+            catch (BridgeException ex) when (ex.Code == ErrorCodes.ElementNotFound && i < 19) { }
+        }
+        if (!rect.GetProperty("visible").GetBoolean()) return (0, 0, "The frame is not visible.");
+        var prep = await FrameAgent(frame, $"prepareClick({J(inner)}, {gen})");
+        if (prep.GetProperty("obscured").GetBoolean())
+            return (0, 0, $"Element is covered by {prep.GetProperty("obscuredBy").GetString()} inside the frame; nothing was clicked.");
+        rect = await Agent(tab, $"frameRect({J(nonce)}, false)"); // after scrolling inside the frame
+        var x = rect.GetProperty("x").GetDouble() + prep.GetProperty("x").GetDouble();
+        var y = rect.GetProperty("y").GetDouble() + prep.GetProperty("y").GetDouble();
+        var hit = await Agent(tab, $"frameHit({J(nonce)}, {x.ToString(System.Globalization.CultureInfo.InvariantCulture)}, {y.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
+        if (!hit.GetProperty("hit").GetBoolean())
+            return (0, 0, $"The frame is covered by {hit.GetProperty("obscuredBy").GetString()} at that point (or the element is outside the frame's visible area); nothing was clicked.");
+        return (x, y, null);
+    }
+
     private async Task<ActionExecutionResult> Fill(BrowserTab tab, BrowserActionRequest action, ElementInfo resolved, long gen, CancellationToken ct)
     {
         var core = tab.Core!;
-        await Agent(tab, $"focusAndClear({J(resolved.Ref)}, {gen})");
+        await AgentFor(tab, resolved.Ref, x => $"focusAndClear({J(x)}, {gen})");
         var value = action.Value ?? "";
         try
         {
@@ -776,14 +934,14 @@ public sealed class WebViewBrowserController : IBrowserController
         catch (Exception ex)
         {
             _log.LogDebug(ex, "insertText failed; using value setter");
-            await Agent(tab, $"setValue({J(resolved.Ref)}, {gen}, {J(value)})");
+            await AgentFor(tab, resolved.Ref, x => $"setValue({J(x)}, {gen}, {J(value)})");
         }
-        var committed = await Agent(tab, $"commit({J(resolved.Ref)}, {gen})");
+        var committed = await AgentFor(tab, resolved.Ref, x => $"commit({J(x)}, {gen})");
         if (committed.GetProperty("valueLength").GetInt32() != value.Length)
         {
             // Some controls reformat or reject input: retry once with the native setter, then report what we observed.
-            await Agent(tab, $"setValue({J(resolved.Ref)}, {gen}, {J(value)})");
-            committed = await Agent(tab, $"commit({J(resolved.Ref)}, {gen})");
+            await AgentFor(tab, resolved.Ref, x => $"setValue({J(x)}, {gen}, {J(value)})");
+            committed = await AgentFor(tab, resolved.Ref, x => $"commit({J(x)}, {gen})");
         }
         await SettleAfterInput(tab, ct);
         var result = resolved.Sensitive
@@ -861,8 +1019,7 @@ public sealed class WebViewBrowserController : IBrowserController
             {
                 try
                 {
-                    var r = await Agent(tab, $"resolve({J(w.Element)}, {tab.Generation})");
-                    var visible = r.GetProperty("element").GetProperty("visible").GetBoolean();
+                    var visible = (await ResolveIn(tab, w.Element, tab.Generation)).Visible;
                     ok &= w.Gone ? !visible : visible;
                 }
                 catch (BridgeException ex) when (ex.Code is ErrorCodes.ElementNotFound or ErrorCodes.StaleElement)

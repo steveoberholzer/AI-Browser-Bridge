@@ -17,6 +17,8 @@ public sealed class AppSettings
     public int AuditRetentionDays { get; set; } = 0; // 0 = keep forever (audit is append-only)
     public int LogRetentionDays { get; set; } = 14;
     public double PanelWidth { get; set; } = 440;
+    /// <summary>Windows notifications when an approval, question or pairing request arrives while the window is in the background.</summary>
+    public bool DesktopNotifications { get; set; } = true;
 
     private static string FilePath => Path.Combine(BridgePaths.Settings, "settings.json");
 

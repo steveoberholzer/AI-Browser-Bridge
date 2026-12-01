@@ -12,7 +12,7 @@
 | Exit **6** and nothing happens | An approval card or question is waiting in the app (the Approvals or Chat tab). Approvals expire after 10 minutes. |
 | Exit **8** `STALE_STATE` / `STALE_ELEMENT` | The page changed (navigation, SPA route change, reload). Take a fresh `bridge snapshot` and use the new refs. |
 | `AMBIGUOUS_TARGET` | Several elements match. Use a `ref`, add `--role`, or pass `--index`. |
-| `ELEMENT_NOT_FOUND` inside a frame | Only same-origin frames are visible. Cross-origin frames and closed shadow roots are listed under `limitations`. |
+| `ELEMENT_NOT_FOUND` inside a frame | Cross-origin frames are visible only if their origin is in the profile's allowed origins (see `limitations` in the snapshot). Frames nested inside a cross-origin frame and closed shadow roots aren't visible. |
 | Exit **9** `TIMEOUT` / `OUTCOME_UNKNOWN` | The action may or may not have happened. Check the page before retrying. Use `--idempotency-key` for safe retries. |
 | "WebView2 Runtime not found" at start-up | Install the Evergreen WebView2 Runtime (needs admin; see docs/packaging.md). |
 | Sign-in page refuses to load, or says the browser isn't supported | Some identity providers or conditional-access policies block embedded browsers. This is by design; the bridge doesn't work around it. Use a supported profile/tenant, or do that part manually in your normal browser. |

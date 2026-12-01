@@ -239,13 +239,21 @@ try {
         $c.Exit -eq 0 -and $w.Exit -eq 0 -and $g2 -gt $g1
     }
 
-    Step "Same-origin iframe is actionable; cross-origin iframe reported unsupported" {
+    Step "Frames: same-origin and allowed cross-origin frames are actionable; a label in both is refused as ambiguous" {
         Bridge @("navigate", "$Site/iframe.html", "--wait", "10") | Out-Null
         $s = (Bridge @("snapshot")).Json.result
-        $h = Start-BridgeAsync @("fill", "--label", "Inner field", "--value", "in a frame", "--wait", "60")
-        Approve-Next; $r = Wait-Bridge $h
-        $unsupported = @($s.frames | Where-Object { -not $_.supported }).Count
-        if ($r.Exit -eq 0 -and $unsupported -ge 1) { $true } else { "fill exit $($r.Exit); frames: $($s.frames | ConvertTo-Json -Compress)"; $false }
+        $cross = @($s.elements | Where-Object { $_.ref -match '^f\d+:' -and $_.label -eq "Inner field" })[0]
+        $crossBtn = @($s.elements | Where-Object { $_.ref -match '^f\d+:' -and $_.name -eq "Inner button" })[0]
+        $same = @($s.elements | Where-Object { $_.ref -notmatch '^f' -and $_.label -eq "Inner field" })[0]
+        $amb = Bridge @("fill", "--label", "Inner field", "--value", "x", "--wait", "3")
+        $h = Start-BridgeAsync @("fill", "--ref", $same.ref, "--value", "same frame", "--wait", "60"); Approve-Next; $r1 = Wait-Bridge $h
+        $h = Start-BridgeAsync @("fill", "--ref", $cross.ref, "--value", "cross frame", "--wait", "60"); Approve-Next; $r2 = Wait-Bridge $h
+        $h = Start-BridgeAsync @("click", "--ref", $crossBtn.ref, "--wait", "60"); Approve-IfAsked; $r3 = Wait-Bridge $h
+        $s2 = (Bridge @("snapshot")).Json.result
+        $crossValue = @($s2.elements | Where-Object { $_.ref -eq $cross.ref })[0].value
+        $ok = $cross -and $crossBtn -and $same -and $amb.Json.error.code -eq "AMBIGUOUS_TARGET" -and $r1.Exit -eq 0 -and $r2.Exit -eq 0 -and $r3.Exit -eq 0 `
+            -and $crossValue -eq "cross frame" -and $s2.text -match "Inner clicked"
+        if ($ok) { $true } else { "amb=$($amb.Json.error.code) fill-same=$($r1.Exit) fill-cross=$($r2.Exit) click-cross=$($r3.Exit) value=$crossValue clicked=$($s2.text -match 'Inner clicked') $($r3.Json | ConvertTo-Json -Compress -Depth 5)"; $false }
     }
 
     Step "Open shadow DOM elements are visible; closed roots are listed as a limitation" {

@@ -33,6 +33,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly BridgeApiHost _api;
     private readonly IRecordingService _recordings;
     private readonly AppSettings _settings;
+    public bool DesktopNotifications => _settings.DesktopNotifications;
     private readonly IUiDispatcher _ui;
     private bool _switching;
 

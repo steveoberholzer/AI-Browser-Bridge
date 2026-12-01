@@ -112,6 +112,10 @@ Adjustments: in **PROD and Unknown-environment** profiles, Medium becomes High a
 mark a control as riskier (`data-bridge-risk`), but it can never lower the risk. Operator rules can classify specific
 controls (for example, "Prohibited" for deletes in PROD).
 
+Elements inside cross-origin child frames have refs prefixed with their frame (`f12:g3:e5`). They appear only when
+the frame's origin is in the profile's allowed origins, and actions on them are checked against that origin. A semantic
+target that matches in more than one frame is `AMBIGUOUS_TARGET`.
+
 **Targets** (in order of preference): `ref` from the current snapshot → `role` + `name` → `label` → `testId` → `css`
 → `text` → `x`/`y`. If several elements match, you get `AMBIGUOUS_TARGET` unless you pass `index`. Risk is always
 computed from the **resolved element and URL**, never from your `intent`.

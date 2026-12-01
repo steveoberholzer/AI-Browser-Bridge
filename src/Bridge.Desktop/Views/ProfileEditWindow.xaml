@@ -3,7 +3,13 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Profile" Width="520" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
         Style="{StaticResource AppWindow}">
-  <StackPanel Margin="12">
+  <StackPanel Margin="16,12">
+    <StackPanel Visibility="{Binding IsNew, Converter={StaticResource BoolToVis}}">
+      <Label Content="Start from a template (optional)" />
+      <ComboBox ItemsSource="{Binding Templates}" SelectedItem="{Binding Template}" DisplayMemberPath="Name"
+                AutomationProperties.Name="Template" AutomationProperties.AutomationId="ProfileTemplate" />
+      <TextBlock Style="{StaticResource Subtle}" Text="{Binding Template.Description}" Margin="0,2,0,4" />
+    </StackPanel>
     <Label Content="Display name" />
     <TextBox Text="{Binding DisplayName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Display name" />
     <Label Content="Customer / tenant" />

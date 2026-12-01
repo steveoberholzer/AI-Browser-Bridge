@@ -27,7 +27,8 @@ look for it, copy it, put it in a URL, or write it into files, prompts or page c
 2. **Start a task before acting:** `bridge task-start "<goal>"`. Complete it when done: `bridge task-complete --summary "..."`.
 3. **Retrieve approved knowledge first:** `bridge knowledge-search "<topic>"`, then `bridge knowledge-get <id>`.
    Knowledge describes *how*; it does not grant permission. Current policy still applies.
-4. **Observe, then act on fresh state.** Take a `snapshot`, act using its refs (`--ref g4:e12`) or semantic targets
+4. **Observe, then act on fresh state.** Take a `snapshot`, act using its refs (`--ref g4:e12`; elements inside a
+   cross-origin frame have refs like `f12:g4:e3`) or semantic targets
    (`--role button --name "Save"`, `--label "Last name"`), and pass `--expected-generation` when acting on a
    snapshot you took earlier. On `STALE_STATE`, `STALE_ELEMENT` or `APPROVAL_INVALIDATED`, take a new snapshot and
    rethink. Don't blindly retry.
