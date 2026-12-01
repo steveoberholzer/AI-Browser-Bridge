@@ -75,6 +75,8 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _isPanelVisible = true;
     [ObservableProperty] private bool _isDark;
     [ObservableProperty] private string _apiStatus = "API: starting…";
+    /// <summary>Loopback API address for Help (null until the API is up).</summary>
+    public string? ApiBaseUrl => _api.IsRunning ? _api.BaseUrl : null;
     [ObservableProperty] private string _agentStatus = "Agent: none";
     [ObservableProperty] private string _taskStatus = "Task: none";
     [ObservableProperty] private string _profileStatus = "Profile: none";

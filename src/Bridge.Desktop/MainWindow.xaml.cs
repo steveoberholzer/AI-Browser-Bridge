@@ -20,6 +20,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         FocusAddressCommand = new RelayCommand(() => { AddressBox.Focus(); AddressBox.SelectAll(); });
+        HelpCommand = new RelayCommand<object?>(p => ShowHelp(p is string t && Enum.TryParse<HelpTopic>(t, out var topic) ? topic : HelpTopic.GettingStarted));
+        HelpButton.Tag = this; // the Help menu binds to HelpCommand through the button's Tag
         // WebView2 forwards only accelerator keys (e.g. Ctrl+Shift+X) to WPF while the page has focus. Pause is not one,
         // so it is registered as a hotkey - only while this window is active, so other applications keep their Pause key.
         Activated += (_, _) => SetPauseHotKey(true);
@@ -54,6 +56,28 @@ public partial class MainWindow : Window
     }
 
     public ICommand FocusAddressCommand { get; }
+    public ICommand HelpCommand { get; }
+
+    private HelpWindow? _help;
+
+    /// <summary>Opens Help on a topic; reuses the open window so it can stay beside the app.</summary>
+    public void ShowHelp(HelpTopic topic)
+    {
+        if (_help is null)
+        {
+            _help = new HelpWindow(_vm?.ApiBaseUrl) { Owner = this };
+            _help.Closed += (_, _) => _help = null;
+        }
+        _help.Show(topic);
+    }
+
+    private void HelpButton_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = HelpButton.ContextMenu!;
+        menu.PlacementTarget = HelpButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
 
     /// <summary>Shown in the status bar, e.g. "v1.0.0 · build 3 (07ab2d7)".</summary>
     public string VersionText { get; } = $"v{Bridge.Core.Util.BuildInfo.Current.Version} · build {Bridge.Core.Util.BuildInfo.Current.BuildNumber}" +

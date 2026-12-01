@@ -23,4 +23,8 @@
     <ProjectReference Include="..\Bridge.TestSite\Bridge.TestSite.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The MCP server is plain .NET; compile it here to drive it against a real API host. -->
+    <Compile Include="..\..\src\Bridge.AgentCli\Mcp\*.cs" Link="Mcp\%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

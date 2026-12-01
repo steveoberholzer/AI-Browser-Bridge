@@ -74,6 +74,35 @@ function Wait-Bridge($h, [int]$Seconds = 60) {
     [pscustomobject]@{ Exit = $h.Process.ExitCode; Json = ($raw | ConvertFrom-Json); Raw = $raw }
 }
 
+# Starts `bridge mcp` with real stdio pipes (the way an MCP client launches it).
+function Start-Mcp {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $B; $psi.Arguments = "mcp"; $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false) # a BOM would show up as U+FEFF
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $p.StandardInput.AutoFlush = $true
+    $null = $p.StandardError.ReadToEndAsync() # drain diagnostics
+    $p
+}
+function Send-Mcp($p, [int]$Id, [string]$Method, $Params) {
+    $msg = @{ jsonrpc = "2.0"; method = $Method }
+    if ($Id -gt 0) { $msg.id = $Id }
+    if ($null -ne $Params) { $msg.params = $Params }
+    $p.StandardInput.Write(($msg | ConvertTo-Json -Depth 10 -Compress) + "`n")
+}
+function Read-Mcp($p, [int]$Id) {
+    while ($true) {
+        $task = $p.StandardOutput.ReadLineAsync()
+        if (-not $task.Wait(90000)) { throw "No MCP response for id $Id" }
+        $line = $task.Result
+        if ($null -eq $line) { throw "MCP server closed stdout" }
+        $script:McpLines += $line
+        $m = $line | ConvertFrom-Json
+        if ($m.id -eq $Id) { return $m }
+    }
+}
+
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -211,6 +240,29 @@ try {
         $vals = (Bridge @("snapshot")).Json.result.elements
         $first.Exit -eq 0 -and $email.Exit -eq 0 -and $account.Exit -eq 0 -and $secret.Exit -eq 5 -and $listed -and $ended.Exit -eq 5 -and
             ($vals | Where-Object { $_.name -eq "Email" }).value -eq "grace@example.test"
+    }
+
+    Step "MCP server (bridge mcp over stdio): lists tools, reads status, and a fill waits for the operator's Yes" {
+        $script:McpLines = @()
+        $m = Start-Mcp
+        try {
+            Send-Mcp $m 1 "initialize" @{ protocolVersion = "2025-06-18"; capabilities = @{}; clientInfo = @{ name = "e2e"; version = "1" } }
+            $init = Read-Mcp $m 1
+            Send-Mcp $m 0 "notifications/initialized" $null
+            Send-Mcp $m 2 "tools/list" @{}
+            $tools = (Read-Mcp $m 2).result.tools | ForEach-Object { $_.name }
+            Send-Mcp $m 3 "tools/call" @{ name = "status"; arguments = @{} }
+            $status = Read-Mcp $m 3
+            Send-Mcp $m 4 "tools/call" @{ name = "fill"; arguments = @{ target = @{ label = "Notes" }; value = "via MCP"; intent = "mcp e2e"; waitSeconds = 60 } }
+            Approve-Next
+            $fill = Read-Mcp $m 4
+            $fillBody = $fill.result.content[0].text | ConvertFrom-Json
+            $notes = ((Bridge @("snapshot")).Json.result.elements | Where-Object { $_.name -eq "Notes" }).value
+            $cleanStdout = -not ($script:McpLines | Where-Object { $_.Length -gt 0 -and ($_[0] -eq [char]0xFEFF -or $_[0] -ne '{') })
+            $init.result.serverInfo.name -eq "ai-browser-bridge" -and ($tools -contains "snapshot") -and ($tools -contains "fill") -and
+                -not $status.result.isError -and $fillBody.status -eq "completed" -and $notes -eq "via MCP" -and $cleanStdout
+        }
+        finally { $m.StandardInput.Close(); if (-not $m.WaitForExit(10000)) { $m.Kill() } }
     }
 
     Step "Stale element reference from an older page is rejected (exit 8)" {

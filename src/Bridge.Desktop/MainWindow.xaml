@@ -15,6 +15,7 @@
     <KeyBinding Key="Left" Modifiers="Alt" Command="{Binding BackCommand}" />
     <KeyBinding Key="Right" Modifiers="Alt" Command="{Binding ForwardCommand}" />
     <KeyBinding Key="F6" Modifiers="Ctrl" Command="{Binding TogglePanelCommand}" />
+    <KeyBinding Key="F1" Command="{Binding HelpCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="GettingStarted" />
   </Window.InputBindings>
 
   <DockPanel>
@@ -85,6 +86,20 @@
           </Button>
           <Button Style="{StaticResource IconButton}" Content="&#xE90D;" ToolTip="Toggle side panel (Ctrl+F6)" Command="{Binding TogglePanelCommand}" AutomationProperties.Name="Toggle side panel" />
           <Button Style="{StaticResource IconButton}" Content="&#xE793;" ToolTip="Light / dark theme" Command="{Binding ToggleThemeCommand}" AutomationProperties.Name="Toggle theme" />
+          <Button x:Name="HelpButton" Style="{StaticResource IconButton}" Content="&#xE897;" ToolTip="Help (F1)" Click="HelpButton_Click"
+                  AutomationProperties.Name="Help" AutomationProperties.AutomationId="HelpButton">
+            <Button.ContextMenu>
+              <ContextMenu AutomationProperties.AutomationId="HelpMenu">
+                <MenuItem Header="Getting started" InputGestureText="F1" Command="{Binding PlacementTarget.Tag.HelpCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="GettingStarted" AutomationProperties.AutomationId="HelpMenuGettingStarted" />
+                <MenuItem Header="Connect an agent (Claude Code, Codex, MCP)…" Command="{Binding PlacementTarget.Tag.HelpCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="ConnectAgent" AutomationProperties.AutomationId="HelpMenuConnectAgent" />
+                <MenuItem Header="Approvals and safety" Command="{Binding PlacementTarget.Tag.HelpCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="Approvals" AutomationProperties.AutomationId="HelpMenuApprovals" />
+                <MenuItem Header="Keyboard shortcuts" Command="{Binding PlacementTarget.Tag.HelpCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="Shortcuts" AutomationProperties.AutomationId="HelpMenuShortcuts" />
+                <MenuItem Header="Troubleshooting" Command="{Binding PlacementTarget.Tag.HelpCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="Troubleshooting" AutomationProperties.AutomationId="HelpMenuTroubleshooting" />
+                <Separator />
+                <MenuItem Header="About AI Browser Bridge" Command="{Binding PlacementTarget.Tag.HelpCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="About" AutomationProperties.AutomationId="HelpMenuAbout" />
+              </ContextMenu>
+            </Button.ContextMenu>
+          </Button>
         </StackPanel>
       </Grid>
     </Border>

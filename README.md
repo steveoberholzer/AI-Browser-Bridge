@@ -79,8 +79,14 @@ folder beside the executables. See [docs/packaging.md](docs/packaging.md#portabl
 
 ## Connecting Claude Code and Codex
 
-Both use the same local CLI through their normal terminal permissions. No API key and no MCP server are needed.
-Details and recommended permission settings: [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md). In short:
+Two ways in, both through the same policy and approvals. No API key is needed. In the app, **Help → Connect an
+agent** (or F1) shows the exact commands for this machine, with Copy buttons.
+
+- **MCP (recommended, and the way to use it from Codex):** register `bridge.exe mcp` as an MCP server and the
+  agent gets native tools (`snapshot`, `click`, `fill`, ...). Setup for Claude Code and Codex: [docs/mcp.md](docs/mcp.md).
+- **CLI:** the agent runs `bridge` commands through its terminal permissions.
+
+Details and recommended permission settings: [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md). For the CLI, in short:
 
 1. Put `bridge.exe` on `PATH` (or call it by full path).
 2. Give each agent its own token slot so their identities and audit trails stay separate:
@@ -112,6 +118,7 @@ scripts/                  build, test, run, e2e demo, publish, OpenAPI generator
 
 - [docs/api.md](docs/api.md): HTTP API, envelopes, error codes, CLI and examples. The schema is in
   [src/Bridge.Api/openapi.json](src/Bridge.Api/openapi.json) and is also served at `/api/v1/openapi.json`.
+- [docs/mcp.md](docs/mcp.md): the MCP server (`bridge mcp`) and how to register it in Claude Code and Codex.
 - [docs/security.md](docs/security.md): threat model, enforcement boundary, defaults and trade-offs.
 - [docs/implementation-status.md](docs/implementation-status.md): what is tested, results, known gaps and unsupported capabilities.
 - [docs/packaging.md](docs/packaging.md): Windows packaging and deployment.

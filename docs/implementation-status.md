@@ -24,18 +24,17 @@ Things that weren't tested are listed as such.
 | Project | Passed | Failed | What it covers |
 |---|---|---|---|
 | Bridge.UnitTests | **97** | 0 | Policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, page grants (other fields yes; secrets, clicks, a new page, stop and expiry no; queued requests approved), profile templates, frame snapshot merging, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions (rendered markdown follows status), rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
-| Bridge.IntegrationTests | **43** | 0 | Real Kestrel host: public vs authenticated routes, every route rejects unauthenticated calls, bad Host, CORS preflight refused, malformed and unknown JSON, oversized body, loopback-only listener, missing scope, rate limit, pairing returns the token once, safe read, blocked then approved delete, denials, privileged script, stale generation and locator, cross-agent isolation, parallel requests serialised, audit failure 503, emergency stop over HTTP, idempotency header, screenshot, question round trip, proposals need review, recording visibility, SSE with `Last-Event-ID` replay, OpenAPI contract (every mapped route is documented) |
-| Bridge.UiTests | **31** | 0 | The real WPF window's stop shortcuts are bound. Approval card Yes/No/Chat → back to decision. Cancellation. Expiry. Typed confirmation for a critical PROD delete. Emergency stop and resume. Unrestricted can't be picked as a mode. Lease warning acknowledgement and `UNRESTRICTED` typed confirmation. Red banner and countdown. Restore Safety Gates. Lease expiry. Restart safe mode (new runtime on the same database: Supervised, unconfirmed, no leases, pairing kept). Download/permission prompt defaults to No. Org restrictions load from the documented path and fail closed. Network log: blocked requests logged once, out-of-process frame documents added without duplicates. CLI argument parsing, exit codes, DPAPI token store. |
-| **Total** | **171** | **0** | |
+| Bridge.IntegrationTests | **48** | 0 | MCP server over real pipes (protocol negotiation, tool schemas, no approve/mode/lease/script tools, pending then approved, denial, pairing without exposing the token, bridge not running). Real Kestrel host: public vs authenticated routes, every route rejects unauthenticated calls, bad Host, CORS preflight refused, malformed and unknown JSON, oversized body, loopback-only listener, missing scope, rate limit, pairing returns the token once, safe read, blocked then approved delete, denials, privileged script, stale generation and locator, cross-agent isolation, parallel requests serialised, audit failure 503, emergency stop over HTTP, idempotency header, screenshot, question round trip, proposals need review, recording visibility, SSE with `Last-Event-ID` replay, OpenAPI contract (every mapped route is documented) |
+| Bridge.UiTests | **36** | 0 | Help: finding bridge.exe (beside the app, or in a source checkout) and the docs folder; the Codex TOML and Claude Code command snippets (quoting and escaping). The real WPF window's stop shortcuts are bound. Approval card Yes/No/Chat → back to decision. Cancellation. Expiry. Typed confirmation for a critical PROD delete. Emergency stop and resume. Unrestricted can't be picked as a mode. Lease warning acknowledgement and `UNRESTRICTED` typed confirmation. Red banner and countdown. Restore Safety Gates. Lease expiry. Restart safe mode (new runtime on the same database: Supervised, unconfirmed, no leases, pairing kept). Download/permission prompt defaults to No. Org restrictions load from the documented path and fail closed. Network log: blocked requests logged once, out-of-process frame documents added without duplicates. CLI argument parsing, exit codes, DPAPI token store. |
+| **Total** | **181** | **0** | |
 
 ## Live end-to-end results (`scripts/e2e-demo.ps1`)
 
 This drives the real desktop app, with real WebView2 and the real `bridge` CLI, against the local test site. It uses
 a throw-away data folder, and the operator side is driven through Windows UI Automation. Latest full pass on
-2026-12-01: **32 / 32 steps** before step 7a was added. With 7a (33 steps), the latest run passed **30 / 33**: 7a passed. Steps 21, 22
-and 23 failed with "Access is denied" from `SendKeys`, because the Remote Desktop session was idle (`LogonUI` running) and
-Windows blocks synthetic keystrokes then. Those steps passed in the earlier run the same day, and the page grant doesn't
-touch keyboard handling. They need a rerun with an active desktop.
+2026-12-01: **34 / 34 steps passed**, including 7a (page grant) and 7b (MCP server). Note: steps 21 to 23 send
+synthetic keystrokes, and Windows refuses them ("Access is denied") while a Remote Desktop session is idle or
+locked. Run the script with an active desktop.
 
 1. An unauthenticated CLI call is rejected (exit 4).
 2. Pairing: the agent requests, the operator approves the code, and the token is stored with DPAPI and never printed.
@@ -47,6 +46,8 @@ touch keyboard handling. They need a rerun with an active desktop.
 7a. **Yes to all fields on this page**: after one click, Email and the Account select are filled without prompts.
     The API token field still asks (and is declined). The grant is listed under "Active approval grants", and once
     **End** is pressed the next field asks again.
+7b. **MCP server**: the real `bridge.exe mcp` over stdio answers initialize, lists tools and reads status. A fill
+    through MCP waits until the operator clicks Yes in the app, then lands in the page. Stdout is clean JSON (no BOM).
 8. A stale element ref from the previous page is rejected (exit 8).
 9. A destructive delete pauses; No denies it, and the record survives on the server.
 10. A GET link that mutates is classified High.
@@ -152,6 +153,32 @@ because Windows keeps a history. `DesktopNotifications` in `settings.json` turns
 wired, and the full E2E run passes with it in place, but the notification itself hasn't been confirmed by eye: UI
 Automation can't see shell balloon notifications (not even a control balloon from PowerShell), so this needs a manual check.
 
+## Help menu
+
+A **?** button in the toolbar (and **F1**) opens Help. Its menu offers Getting started, Connect an agent, Approvals and
+safety, Keyboard shortcuts, Troubleshooting, and About. It's a non-modal window, so the operator can keep it open while
+working. **Connect an agent** shows this machine's real `bridge.exe` path, data folder and API address. It has
+ready-to-paste setup (with Copy buttons) for Claude Code (`claude mcp add …`), Codex (`config.toml`) and the CLI. It
+never shows a token. About shows version, build, edition and folders, with buttons to open the data and documentation
+folders.
+
+Verified: unit tests for the path discovery and snippets. A live run through UI Automation opened the menu, opened
+every page, and pressed Copy; the clipboard held the Codex config with the real path. Screenshots were checked in
+light and dark themes.
+
+## MCP server
+
+`bridge mcp` is a Model Context Protocol server over stdio, built into the CLI: newline-delimited JSON-RPC 2.0, no
+extra dependencies. It covers 36 tools that map onto the same loopback API as the CLI commands, so policy, approvals,
+audit and emergency stop are unchanged. It uses the same token slot and DPAPI store. Pairing works through tools
+(`pair`, `pair_status`), and the token is never sent to the client. Action tools wait up to 45 s, then return
+`pendingApproval` with a hint to call `action_status`. That's below Codex's 60-second default tool timeout. Setup:
+[docs/mcp.md](mcp.md).
+
+Verified by 5 integration tests (real pipes, real API host) and E2E step 7b (the real exe against the real app). Not
+verified: live Claude Code and Codex sessions. In particular, "Codex starts MCP servers outside its command sandbox,
+so it can read the token" is expected from how Codex works, but hasn't been confirmed here.
+
 ## Approve similar: all form fields on this page
 
 A fill or select approval card has a second button, **Yes to all fields on this page**. It approves the action and
@@ -204,7 +231,8 @@ now shares one resolver with the app, and a test keeps the two in step. The bund
 - Codex CLI as the agent. The CLI is agent-neutral, and Claude Code drove it throughout development and the E2E
   probes. A Codex session reached the app and its pairing was approved, but with Codex's Windows sandbox on, saving the
   token failed (the sandbox account can't write to the user-only secrets folder or use the operator's DPAPI key).
-  AGENTS.md now tells Codex to run `bridge` outside its sandbox. That route hasn't been confirmed yet.
+  AGENTS.md now recommends the MCP server for Codex (started by Codex outside its command sandbox), with running
+  `bridge` outside the sandbox as the fallback. Neither route has been confirmed with a live Codex session yet.
 - MSIX packaging, code signing, ARM64, Windows 10, multi-monitor or mixed-DPI setups, screen readers beyond the
   automation IDs used by the tests.
 - Long-running soak and memory behaviour. Very large knowledge bases (search is SQLite FTS5).

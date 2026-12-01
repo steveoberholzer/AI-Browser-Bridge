@@ -81,7 +81,10 @@ timeline. Turn it into a parameterised procedure (see `samples/knowledge/proposa
 
 - **Claude Code:** allow `Bash(bridge:*)` (see [CLAUDE.md](CLAUDE.md)). Don't allow broad shell access on machines
   where browser governance matters: an agent with unrestricted shell access is outside the bridge's security boundary.
-- **Codex:** set `$env:AIBB_AGENT = "codex"` in the same command as every `bridge` call, so you use your own token
+- **MCP (any host that supports it):** if the bridge's tools are available to you (`status`, `snapshot`, `click`,
+  ...), use them instead of the CLI. They follow the same rules as above. Setup: [docs/mcp.md](docs/mcp.md).
+- **Codex:** prefer the MCP server. Codex starts MCP servers outside its command sandbox, so the sandbox issue below
+  doesn't arise. Without MCP: set `$env:AIBB_AGENT = "codex"` in the same command as every `bridge` call, so you use your own token
   slot. **Run `bridge` commands with escalated permissions (outside the Codex sandbox)**, from `pair` onwards. On
   Windows, the Codex sandbox runs commands as a separate restricted account. That account can't write to the
   token folder (`%LOCALAPPDATA%\AiBrowserBridge\secrets` is locked to the operator's account) or decrypt the

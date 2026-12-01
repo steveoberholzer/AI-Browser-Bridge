@@ -23,6 +23,8 @@ public static class Program
 
     public static async Task<int> Main(string[] argv)
     {
+        // MCP server mode: stdout carries only JSON-RPC (UTF-8, no BOM); diagnostics go to stderr.
+        if (argv.Length > 0 && argv[0] == "mcp") return await RunMcp();
         Console.OutputEncoding = Encoding.UTF8;
         if (argv.Length == 0 || argv[0] is "-h" or "--help" or "help") { PrintHelp(); return argv.Length == 0 ? Exit.Usage : Exit.Ok; }
         var args = new Args(argv.Skip(1).ToArray());
@@ -116,6 +118,17 @@ public static class Program
         }
     }
 
+    private static async Task<int> RunMcp()
+    {
+        var utf8 = new UTF8Encoding(false);
+        using var input = new StreamReader(Console.OpenStandardInput(), utf8);
+        using var output = new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true, NewLine = "\n" };
+        var version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "1.0";
+        Console.Error.WriteLine($"AI Browser Bridge MCP server {version} (token slot '{TokenStore.Slot}', data folder {TokenStore.DataRoot})");
+        await new Mcp.McpServer(new CliMcpBackend(), input, output, version).RunAsync();
+        return Exit.Ok;
+    }
+
     internal static string Id(Args a) => a.Positional(0) ?? a.Opt("id") ?? throw new UsageException("An id argument is required.");
 
     internal static string Q(params (string Key, string? Value)[] items)
@@ -137,6 +150,9 @@ public static class Program
 
     private static void PrintHelp() => Console.Out.WriteLine("""
         bridge - AI Browser Bridge agent CLI (JSON on stdout; exit code reflects outcome)
+
+        MCP server (stdio) for agents that support MCP; same token slot, policy and approvals as the commands:
+          bridge mcp
 
         Pairing (once per agent; the operator approves the code in the desktop app):
           bridge pair [--name <agent name>] [--scopes browser:read,browser:act,operator,knowledge:read,knowledge:propose,recordings:read]
@@ -274,7 +290,7 @@ internal sealed class Cli
     }
 
     /// <summary>Reads the discovery file written by the desktop app (port only; never a token). Loopback is enforced.</summary>
-    private static string DiscoverBaseUrl()
+    internal static string DiscoverBaseUrl()
     {
         var port = 9876;
         try
@@ -587,4 +603,14 @@ internal sealed class Cli
         Program.WriteJson(new JsonObject { ["status"] = "completed", ["result"] = new JsonObject { ["deleted"] = deleted, ["note"] = "Ask the operator to revoke the agent in the app as well." } });
         return Program.Exit.Ok;
     }
+}
+
+/// <summary>MCP backend for the real CLI: same discovery file, DPAPI token slot and current-task file as the commands.</summary>
+internal sealed class CliMcpBackend : Mcp.IMcpBackend
+{
+    public string BaseUrl() => Cli.DiscoverBaseUrl();
+    public string? LoadToken() => TokenStore.Load();
+    public void SaveToken(string token) => TokenStore.Save(token);
+    public string? CurrentTask { get => TokenStore.CurrentTask; set => TokenStore.CurrentTask = value; }
+    public string Slot => TokenStore.Slot;
 }
