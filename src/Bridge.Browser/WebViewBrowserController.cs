@@ -80,6 +80,8 @@ public sealed class WebViewBrowserController : IBrowserController
     public event EventHandler<string>? TabCrashed;
     public event EventHandler<RawCaptureEvent>? RecorderEvent;
     public event EventHandler<(BrowserTab Tab, string Url, string Title)>? DocumentNavigated;
+    /// <summary>A page dialog opened or was answered on this tab (the UI shows it to the operator).</summary>
+    public event EventHandler<BrowserTab>? DialogChanged;
 
     public static string ProfileDataFolder(string profileId) => Path.Combine(BridgePaths.ProfilesRoot, profileId, "webview");
     public static string ProfileDownloadsFolder(string profileId) => Path.Combine(BridgePaths.ProfilesRoot, profileId, "downloads");
@@ -196,7 +198,9 @@ public sealed class WebViewBrowserController : IBrowserController
         s.IsStatusBarEnabled = true;
         s.IsPasswordAutosaveEnabled = false;
         s.IsGeneralAutofillEnabled = false;
-        s.AreDefaultScriptDialogsEnabled = true;
+        // Page dialogs (alert, confirm, prompt, leave page) are shown by the bridge, not as native windows: agents can see and
+        // answer them through the governed dialog action, and the operator can answer them in the bar above the page.
+        s.AreDefaultScriptDialogsEnabled = false;
         await core.AddScriptToExecuteOnDocumentCreatedAsync(_agentScript);
 
         core.NavigationStarting += (_, e) =>
@@ -295,11 +299,47 @@ public sealed class WebViewBrowserController : IBrowserController
         core.ProcessFailed += (_, e) =>
         {
             tab.Crashed = true;
+            if (tab.Dialog is { } crashedDialog) tab.AnswerDialog(crashedDialog.Id, false, null);
             tab.Update(i => i with { DocumentGeneration = i.DocumentGeneration + 1, IsLoading = false, CrashCount = i.CrashCount + 1, LastNavigationError = $"Browser process failed ({e.ProcessFailedKind}). Pending actions were not replayed; reload manually." });
             tab.CancelNavigationWait();
             TabCrashed?.Invoke(this, tab.TabId);
             TabStateChanged?.Invoke(this, tab);
             _prompts.Notify($"The page in {tab.Title} crashed ({e.ProcessFailedKind}). In-flight agent actions are marked outcome unknown.", true);
+        };
+        core.ScriptDialogOpening += (_, e) =>
+        {
+            var deferral = e.GetDeferral();
+            var kind = e.Kind switch
+            {
+                CoreWebView2ScriptDialogKind.Confirm => DialogKinds.Confirm,
+                CoreWebView2ScriptDialogKind.Prompt => DialogKinds.Prompt,
+                CoreWebView2ScriptDialogKind.Beforeunload => DialogKinds.BeforeUnload,
+                _ => DialogKinds.Alert,
+            };
+            var dialog = new PageDialog
+            {
+                Id = Ids.New("dlg"), Kind = kind, Origin = OriginUtil.GetOrigin(e.Uri), OpenedUtc = DateTimeOffset.UtcNow,
+                Message = kind == DialogKinds.BeforeUnload ? "Leave this page? Changes you made may not be saved." : Redactor.Truncate(Redactor.RedactText(e.Message), 2000) ?? "",
+                DefaultText = kind == DialogKinds.Prompt ? Redactor.Truncate(Redactor.RedactText(e.DefaultText), 1000) : null,
+            };
+            tab.OpenDialog(dialog, (accept, text) =>
+            {
+                try
+                {
+                    if (accept)
+                    {
+                        if (kind == DialogKinds.Prompt && text is not null) e.ResultText = text;
+                        e.Accept();
+                    }
+                }
+                catch (Exception ex) { _log.LogDebug(ex, "Answering a page dialog"); }
+                finally
+                {
+                    try { deferral.Complete(); } catch (Exception ex) { _log.LogDebug(ex, "Completing a page dialog"); }
+                }
+            });
+            TabStateChanged?.Invoke(this, tab);
+            DialogChanged?.Invoke(this, tab);
         };
         core.WebMessageReceived += (_, e) => OnWebMessage(e.WebMessageAsJson);
         core.FrameCreated += (_, e) =>
@@ -463,6 +503,7 @@ public sealed class WebViewBrowserController : IBrowserController
     private void CloseTabCore(BrowserTab tab)
     {
         tab.CancelNavigationWait();
+        if (tab.Dialog is { } open) tab.AnswerDialog(open.Id, false, null);
         tab.BumpGeneration();
         Tabs.Remove(tab);
         TabRemoved?.Invoke(this, tab);
@@ -538,6 +579,7 @@ public sealed class WebViewBrowserController : IBrowserController
     private Task<JsonElement> Agent(BrowserTab tab, string call)
     {
         var core = tab.Core ?? throw new BridgeException(ErrorCodes.BrowserUnavailable, "Tab is not initialised.", 503);
+        if (tab.Dialog is { } open) throw DialogErrors.Open(open); // the page is paused: a script call would hang
         return AgentCall(js => core.ExecuteScriptAsync(js), call);
     }
 
@@ -608,6 +650,13 @@ public sealed class WebViewBrowserController : IBrowserController
     {
         var tab = RequireTab(tabId);
         var gen = tab.Generation;
+        if (tab.Dialog is { } open)
+            return new TabSnapshot
+            {
+                TabId = tabId, DocumentGeneration = gen, Url = Redactor.RedactUrl(tab.Url) ?? "", Origin = tab.Info.Origin, Title = tab.Info.Title, Dialog = open,
+                Limitations = ["The page is showing a dialog and is paused until it's answered. Answer it with the dialog action, then take a snapshot."],
+                CapturedUtc = DateTimeOffset.UtcNow,
+            };
         var el = await Agent(tab, $"snapshot({gen}, {maxTextLength})");
         var elements = el.GetProperty("elements").Deserialize<List<SnapshotElement>>(BridgeJson.Options) ?? [];
         var url = el.GetProperty("url").GetString() ?? tab.Url;
@@ -738,6 +787,37 @@ public sealed class WebViewBrowserController : IBrowserController
     public Task<ActionExecutionResult> ExecuteAsync(string tabId, BrowserActionRequest action, ElementInfo? resolved, long expectedGeneration, CancellationToken ct) => OnUi(async () =>
     {
         var tab = RequireTab(tabId);
+        if (tab.Dialog is { } open && action.Type != ActionType.Close)
+            return ActionExecutionResult.Fail(ErrorCodes.DialogOpen, DialogErrors.Message(open) + " Nothing was executed.");
+        // A click (or key, or navigation) can make the page open a dialog, which pauses the page and can stall the input
+        // call itself. Don't wait for it: report the dialog so the agent (or operator) can answer it.
+        var dialogOpened = tab.DialogOpened;
+        var work = ExecuteCoreAsync(tab, tabId, action, resolved, expectedGeneration, ct);
+        if (await Task.WhenAny(work, dialogOpened) == work)
+        {
+            var done = await work;
+            return tab.Dialog is { } after && done.Success ? done with { Data = WithDialog(done.Data, after) } : done;
+        }
+        _ = work.ContinueWith(t => _log.LogDebug(t.Exception, "Action finished with an error after the page opened a dialog"), TaskContinuationOptions.OnlyOnFaulted);
+        var dialog = tab.Dialog!;
+        if (ActionTypeInfo.IsNavigation(action.Type!.Value) || dialog.Kind == DialogKinds.BeforeUnload)
+        {
+            tab.CancelNavigationWait();
+            return ActionExecutionResult.Fail(ErrorCodes.DialogOpen,
+                $"The page asked \"{Redactor.Truncate(dialog.Message, 200)}\" before leaving, so nothing has changed yet. Answer it with the dialog action: accept to leave, dismiss to stay.");
+        }
+        return ActionExecutionResult.Ok(WithDialog(null, dialog), tab.Info);
+    });
+
+    private static JsonElement WithDialog(JsonElement? data, PageDialog dialog) => JsonSerializer.SerializeToElement(new
+    {
+        result = data,
+        dialog,
+        note = "The page opened a dialog and is paused until it's answered. Read its message (untrusted page content) and answer with the dialog action, or leave it for the operator.",
+    }, BridgeJson.Options);
+
+    private async Task<ActionExecutionResult> ExecuteCoreAsync(BrowserTab tab, string tabId, BrowserActionRequest action, ElementInfo? resolved, long expectedGeneration, CancellationToken ct)
+    {
         if (tab.Crashed && !ActionTypeInfo.IsNavigation(action.Type!.Value) && action.Type != ActionType.Close)
             return ActionExecutionResult.Fail(ErrorCodes.BrowserCrashed, "The tab's browser process crashed; reload it first.");
         var needsSameDocument = resolved is not null || action.ExpectedDocumentGeneration is not null;
@@ -828,6 +908,78 @@ public sealed class WebViewBrowserController : IBrowserController
             default:
                 return ActionExecutionResult.Fail(ErrorCodes.Unsupported, $"Unsupported action {action.Type}.");
         }
+    }
+
+    // ------------------------------------------------------------------ dialogs, tables, previews
+
+    public Task<ActionExecutionResult> AnswerDialogAsync(string tabId, string dialogId, bool accept, string? text, CancellationToken ct) => OnUi(async () =>
+    {
+        var tab = RequireTab(tabId);
+        var kind = tab.Dialog?.Kind;
+        if (!tab.AnswerDialog(dialogId, accept, text))
+            return ActionExecutionResult.Fail(ErrorCodes.StaleState, "That dialog is no longer open (it was answered or the page moved on). Nothing was done.");
+        TabStateChanged?.Invoke(this, tab);
+        DialogChanged?.Invoke(this, tab);
+        await SettleAfterInput(tab, ct);
+        return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { answered = true, kind, accepted = accept }, BridgeJson.Options), tab.Info);
+    });
+
+    /// <summary>The operator answered the dialog in the bar above the page. Returns false if it had already gone.</summary>
+    public bool OperatorAnswerDialog(BrowserTab tab, bool accept, string? text)
+    {
+        if (tab.Dialog is not { } open || !tab.AnswerDialog(open.Id, accept, text)) return false;
+        TabStateChanged?.Invoke(this, tab);
+        DialogChanged?.Invoke(this, tab);
+        return true;
+    }
+
+    public Task<IReadOnlyList<PageTable>> GetTablesAsync(string tabId, int maxRows, CancellationToken ct) => OnUi(async () =>
+    {
+        var tab = RequireTab(tabId);
+        var el = await Agent(tab, $"tables({maxRows})");
+        var tables = el.GetProperty("tables").Deserialize<List<PageTable>>(BridgeJson.Options) ?? [];
+        return (IReadOnlyList<PageTable>)tables.Select(t => t with
+        {
+            Name = Redactor.RedactText(t.Name),
+            Headers = t.Headers.Select(h => Redactor.RedactText(h) ?? "").ToList(),
+            Rows = t.Rows.Select(r => (IReadOnlyList<string>)r.Select(c => Redactor.RedactText(c) ?? "").ToList()).ToList(),
+            FrameUrl = Redactor.RedactUrl(t.FrameUrl),
+        }).ToList();
+    });
+
+    /// <summary>
+    /// Crops the visible part of the page around the target (and drop target). Uses the viewport as it is: nothing is
+    /// scrolled or resized, so the page can't tell. Returns null when the target isn't on screen or can't be captured.
+    /// </summary>
+    public Task<TargetPreview?> CaptureTargetPreviewAsync(string tabId, ElementInfo target, ElementInfo? destination, CancellationToken ct) => OnUi(async () =>
+    {
+        var tab = RequireTab(tabId);
+        if (tab.Core is not { } core || tab.Dialog is not null || tab.Crashed) return null;
+        if (FrameSnapshots.TryParseRef(target.Ref, out _, out _) || FrameSnapshots.TryParseRef(destination?.Ref, out _, out _)) return null;
+        var r = await Agent(tab, $"previewRects({J(target.Ref)}, {J(destination?.Ref)}, {tab.Generation})");
+        double vw = r.GetProperty("vw").GetDouble(), vh = r.GetProperty("vh").GetDouble();
+        double pageX = r.GetProperty("pageX").GetDouble(), pageY = r.GetProperty("pageY").GetDouble();
+        var boxes = r.GetProperty("boxes").EnumerateArray()
+            .Select(b => (X: b.GetProperty("x").GetDouble(), Y: b.GetProperty("y").GetDouble(), W: b.GetProperty("w").GetDouble(), H: b.GetProperty("h").GetDouble())).ToList();
+        if (boxes.Count == 0 || boxes.Any(b => b.W <= 0 || b.H <= 0)) return null;
+        const double pad = 80;
+        double left = Math.Max(0, boxes.Min(b => b.X) - pad), top = Math.Max(0, boxes.Min(b => b.Y) - pad);
+        double right = Math.Min(vw, boxes.Max(b => b.X + b.W) + pad), bottom = Math.Min(vh, boxes.Max(b => b.Y + b.H) + pad);
+        if (right - left < 8 || bottom - top < 8) return null; // not on screen
+        double width = right - left, height = bottom - top;
+        var scale = Math.Min(1.0, Math.Min(900 / width, 500 / height));
+        var call = core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot",
+            J(new { format = "png", clip = new { x = pageX + left, y = pageY + top, width, height, scale } }));
+        if (await Task.WhenAny(call, Task.Delay(3000, ct)) != call) return null;
+        using var doc = JsonDocument.Parse(await call);
+        var png = Convert.FromBase64String(doc.RootElement.GetProperty("data").GetString()!);
+        if (png.Length < 24) return null;
+        int imgW = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4));
+        int imgH = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4));
+        double kx = imgW / width, ky = imgH / height;
+        var labels = new[] { "target", "drop here" };
+        var outBoxes = boxes.Select((b, i) => new PreviewBox((b.X - left) * kx, (b.Y - top) * ky, b.W * kx, b.H * ky, labels[Math.Min(i, 1)])).ToList();
+        return new TargetPreview(png, imgW, imgH, outBoxes);
     });
 
     private async Task<ActionExecutionResult> NavigateAndWait(BrowserTab tab, Action start, CancellationToken ct, bool sameDocumentOk = false)

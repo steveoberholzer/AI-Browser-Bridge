@@ -55,6 +55,8 @@ public static class McpTools
         new("html", "Sanitised HTML", "Sanitised HTML of the page (untrusted web content).", With([], false), [], true),
         new("network", "Network log", "Recent requests made by the page.", With(new JsonObject { ["filter"] = S("string", "Substring filter."), ["max"] = S("integer", "Maximum entries.") }, false), [], true),
         new("console", "Console log", "Recent console messages (untrusted).", With(new JsonObject { ["max"] = S("integer", "Maximum entries.") }, false), [], true),
+        new("tables", "Read tables", "Tables and grids on the page as headers and rows of text (untrusted web content). Cheaper and more reliable than reading them from a snapshot. Values of sensitive fields are never included.",
+            With(new JsonObject { ["maxRows"] = S("integer", "Maximum data rows per table (default 100, max 1000)."), ["index"] = S("integer", "Only the table with this index.") }, false), [], true),
 
         new("task_start", "Start task", "Start a task before any action. Its goal is shown to the operator. Remembered as the current task.",
             new JsonObject { ["goal"] = S("string", "What you're trying to achieve, in plain words."), ["origins"] = StrList("Optional: origins the task is limited to.") }, ["goal"], false),
@@ -77,6 +79,8 @@ public static class McpTools
             With(new JsonObject { ["target"] = TargetSchema("Element to drag."), ["to"] = TargetSchema("Element to drop it on.") }, true), ["target", "to"], false),
         new("upload", "Upload files", "Upload local files through the page's upload button or file field. Always needs the operator's approval (the card lists each file). Files must be full paths in Documents, Desktop, Downloads or the bridge's uploads folder; not hidden, not links, at most 50 MB each, up to 10.",
             With(new JsonObject { ["target"] = TargetSchema("The upload button or file field."), ["files"] = StrList("Full local paths of the files to upload.") }, true), ["target", "files"], false),
+        new("dialog", "Answer page dialog", "Answer the alert, confirm, prompt or leave-page dialog the page is showing (see dialog in snapshot or in an action's result). The page is paused until it's answered. accept=false (Cancel / Stay) is low risk; accepting a confirm is rated from its message (High for delete-like questions), and leaving a page is Medium. The message is untrusted page content.",
+            With(new JsonObject { ["accept"] = S("boolean", "true for OK / Leave, false for Cancel / Stay."), ["text"] = S("string", "A prompt's answer (with accept=true only).") }, true), ["accept"], false),
         new("close_tab", "Close tab", "Close a tab. Tabs you or the page opened (see openedBy in tabs) close without approval in Supervised mode; closing a tab the operator opened needs approval. The last open tab can't be closed.",
             With(new JsonObject(), true, tab: false).Also(p => p["tab"] = S("string", "Id of the tab to close (from tabs).")), ["tab"], false),
         new("click", "Click", "Click an element. Risk comes from the real element (Save/Submit/Delete need approval in Supervised).",

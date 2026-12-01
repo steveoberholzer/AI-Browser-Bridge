@@ -427,6 +427,72 @@ try {
         $ok
     }
 
+    Step "Page dialogs: a confirm shows in the snapshot and blocks actions; dismiss keeps the draft; an approved OK deletes it; the approval card has a preview" {
+        Bridge @("navigate", "$Site/dialogs.html", "--wait", "10") | Out-Null
+        # The click needs approval (destructive name). The card shows a picture of the button.
+        $h = Start-BridgeAsync @("click", "--role", "button", "--name", "Remove draft", "--wait", "60")
+        $preview = $false; try { Find-Ui "ApprovalPreview" 10 | Out-Null; $preview = $true } catch { }
+        Approve-Next; $c1 = Wait-Bridge $h
+        $clickSawDialog = $c1.Json.result.data.dialog.kind -eq "confirm"
+        $snap = (Bridge @("snapshot")).Json.result
+        $inSnapshot = $snap.dialog.kind -eq "confirm" -and $snap.dialog.message -match "permanently"
+        $blocked = (Bridge @("click", "--role", "button", "--name", "Show notice")).Json.error.code -eq "DIALOG_OPEN"
+        $dismiss = Bridge @("dialog", "dismiss", "--wait", "15")   # low risk: no prompt
+        $kept = (Bridge @("snapshot")).Json.result.text -match "Kept the draft"
+
+        $h = Start-BridgeAsync @("click", "--role", "button", "--name", "Remove draft", "--wait", "60")
+        Approve-Next; $c2 = Wait-Bridge $h
+        $h = Start-BridgeAsync @("dialog", "accept", "--wait", "60")   # confirming a delete question: High, asks
+        Approve-Next; $ok = Wait-Bridge $h
+        $deleted = (Bridge @("snapshot")).Json.result.text -match "Draft deleted"
+        $all = $preview -and $clickSawDialog -and $inSnapshot -and $blocked -and $dismiss.Exit -eq 0 -and $kept -and $c2.Exit -eq 0 -and $ok.Exit -eq 0 -and $deleted
+        if (-not $all) { Write-Host "    preview=$preview clickSaw=$clickSawDialog snap=$inSnapshot blocked=$blocked dismiss=$($dismiss.Exit) kept=$kept accept=$($ok.Exit) deleted=$deleted $($c1.Raw) $($dismiss.Raw) $($ok.Raw)" }
+        $all
+    }
+
+    Step "Page dialogs: alert, prompt with an answer, and a leave-page question (stay, then leave); the operator's dialog bar shows them" {
+        $h = Start-BridgeAsync @("click", "--role", "button", "--name", "Show notice", "--wait", "60")
+        Approve-IfAsked; Wait-Bridge $h | Out-Null
+        $bar = $false; try { Find-Ui "PageDialogAccept" 5 | Out-Null; $bar = $true } catch { }
+        $alert = Bridge @("dialog", "accept", "--wait", "15")   # an alert only has OK: low risk
+        $noticed = (Bridge @("snapshot")).Json.result.text -match "Notice read"
+
+        $h = Start-BridgeAsync @("click", "--role", "button", "--name", "Rename draft", "--wait", "60")
+        Approve-IfAsked; Wait-Bridge $h | Out-Null
+        $h = Start-BridgeAsync @("dialog", "accept", "--text", "Q3 plan", "--wait", "60")
+        Approve-Next; $rename = Wait-Bridge $h
+        $renamed = (Bridge @("snapshot")).Json.result.text -match "Renamed to Q3 plan"
+
+        $h = Start-BridgeAsync @("click", "--label", "I have unsaved changes", "--wait", "60")
+        Approve-IfAsked; Wait-Bridge $h | Out-Null
+        $nav = Bridge @("navigate", "$Site/", "--wait", "20")
+        $asked = $nav.Json.error.code -eq "DIALOG_OPEN"
+        Bridge @("dialog", "dismiss", "--wait", "15") | Out-Null
+        $stayed = (Bridge @("snapshot")).Json.result.url -match "dialogs.html"
+        $nav2 = Start-BridgeAsync @("navigate", "$Site/", "--wait", "30")
+        Wait-Bridge $nav2 | Out-Null
+        $h = Start-BridgeAsync @("dialog", "accept", "--wait", "60")   # leaving: medium, asks
+        Approve-Next; $leave = Wait-Bridge $h
+        Start-Sleep 1
+        $left = -not ((Bridge @("snapshot")).Json.result.url -match "dialogs.html")
+        $all = $bar -and $alert.Exit -eq 0 -and $noticed -and $rename.Exit -eq 0 -and $renamed -and $asked -and $stayed -and $leave.Exit -eq 0 -and $left
+        if (-not $all) { Write-Host "    bar=$bar alert=$($alert.Exit)/$noticed rename=$($rename.Exit)/$renamed asked=$asked stayed=$stayed leave=$($leave.Exit) left=$left $($alert.Raw) $($nav.Raw) $($leave.Raw)" }
+        $all
+    }
+
+    Step "Tables: an HTML table and an ARIA grid come back as rows; password values in cells are never read" {
+        Bridge @("navigate", "$Site/dialogs.html", "--wait", "10") | Out-Null
+        $t = Bridge @("tables")
+        $tables = $t.Json.result.tables
+        $inv = $tables | Where-Object { $_.name -eq "Open invoices" }
+        $team = $tables | Where-Object { $_.name -eq "Team members" }
+        $ok = $t.Exit -eq 0 -and $inv -and ($inv.headers -join ",") -eq "Number,Customer,Amount,Paid" -and $inv.rowCount -eq 3 -and
+            ($inv.rows[1] -join ",") -eq "INV-1002,Fabrikam,80.50,[ ]" -and $team -and $team.kind -eq "grid" -and ($team.rows[0][0]) -eq "Ana" -and
+            -not ($t.Raw -match "s3cret")
+        if (-not $ok) { Write-Host "    $($t.Raw)" }
+        $ok
+    }
+
     Step "Download asks the operator; declining saves nothing" {
         $tabs = @((Bridge @("tabs")).Json.result); $first = $tabs[0].tabId
         Bridge @("navigate", "$Site/download.html", "--tab", $first, "--wait", "10") | Out-Null
@@ -584,9 +650,11 @@ finally {
     $passed = @($Results | Where-Object pass).Count
     Write-Host ""
     Write-Host "$passed / $($Results.Count) steps passed" -ForegroundColor $(if ($passed -eq $Results.Count) { "Green" } else { "Yellow" })
-    New-Item -ItemType Directory -Force -Path "$Root\artifacts" | Out-Null
-    [pscustomobject]@{ runUtc = (Get-Date).ToUniversalTime().ToString("o"); passed = $passed; total = $Results.Count; steps = $Results } |
-        ConvertTo-Json -Depth 4 | Set-Content "$Root\artifacts\e2e-results.json" -Encoding UTF8
+    if (-not $Only) { # a partial run doesn't replace the full results
+        New-Item -ItemType Directory -Force -Path "$Root\artifacts" | Out-Null
+        [pscustomobject]@{ runUtc = (Get-Date).ToUniversalTime().ToString("o"); passed = $passed; total = $Results.Count; steps = $Results } |
+            ConvertTo-Json -Depth 4 | Set-Content "$Root\artifacts\e2e-results.json" -Encoding UTF8
+    }
     if (-not $KeepRunning) {
         Stop-App
         if ($SiteProc -and -not $SiteProc.HasExited) { $SiteProc.Kill() }

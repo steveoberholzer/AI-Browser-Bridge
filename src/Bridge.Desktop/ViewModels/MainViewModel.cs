@@ -46,7 +46,8 @@ public sealed partial class MainViewModel : ObservableObject
         OperatorIdentity = operatorIdentity;
         _isDark = settings.Theme == "Dark";
         foreach (var p in rt.Profiles.List()) Profiles.Add(p);
-        browser.ActiveTabChanged += (_, t) => ui.Post(() => { OnPropertyChanged(nameof(ActiveTab)); Address = t?.Url ?? ""; RefreshStatus(); });
+        browser.ActiveTabChanged += (_, t) => ui.Post(() => { OnPropertyChanged(nameof(ActiveTab)); Address = t?.Url ?? ""; RefreshStatus(); RefreshDialog(); });
+        browser.DialogChanged += (_, t) => ui.Post(RefreshDialog);
         browser.TabStateChanged += (_, t) => ui.Post(() => { if (t == browser.ActiveTab && !AddressFocused) Address = t.Url; RefreshStatus(); });
         rt.Governance.Changed += (_, _) => ui.Post(RefreshStatus);
         rt.Tasks.Changed += (_, _) => ui.Post(RefreshStatus);
@@ -68,6 +69,44 @@ public sealed partial class MainViewModel : ObservableObject
     public WebViewBrowserController Browser => _browser;
     public ObservableCollection<BrowserTab> Tabs => _browser.Tabs;
     public BrowserTab? ActiveTab => _browser.ActiveTab;
+
+    // ---- page dialog bar (alert / confirm / prompt / leave page on the active tab)
+    public PageDialog? ActiveDialog => _browser.ActiveTab?.Dialog;
+    public bool HasDialog => ActiveDialog is not null;
+    public string DialogHeading => ActiveDialog?.Kind switch
+    {
+        DialogKinds.Confirm => "This page asks you to confirm:",
+        DialogKinds.Prompt => "This page asks for an answer:",
+        DialogKinds.BeforeUnload => "This page asks before you leave:",
+        _ => "This page says:",
+    };
+    public string DialogMessage => ActiveDialog?.Message ?? "";
+    public bool DialogIsPrompt => ActiveDialog?.Kind == DialogKinds.Prompt;
+    public bool DialogCanDismiss => ActiveDialog is { Kind: not DialogKinds.Alert };
+    public string DialogAcceptLabel => ActiveDialog?.Kind == DialogKinds.BeforeUnload ? "Leave" : "OK";
+    public string DialogDismissLabel => ActiveDialog?.Kind == DialogKinds.BeforeUnload ? "Stay" : "Cancel";
+    [ObservableProperty] private string _dialogAnswer = "";
+
+    private void RefreshDialog()
+    {
+        if (ActiveDialog?.Id != _shownDialogId) { _shownDialogId = ActiveDialog?.Id; DialogAnswer = ActiveDialog?.DefaultText ?? ""; }
+        foreach (var p in new[] { nameof(ActiveDialog), nameof(HasDialog), nameof(DialogHeading), nameof(DialogMessage), nameof(DialogIsPrompt),
+                     nameof(DialogCanDismiss), nameof(DialogAcceptLabel), nameof(DialogDismissLabel) })
+            OnPropertyChanged(p);
+    }
+    private string? _shownDialogId;
+
+    [RelayCommand] private void AcceptDialog() => AnswerDialog(true);
+    [RelayCommand] private void DismissDialog() => AnswerDialog(false);
+
+    private void AnswerDialog(bool accept)
+    {
+        if (_browser.ActiveTab is not { Dialog: { } d } tab) return;
+        if (_browser.OperatorAnswerDialog(tab, accept, accept && d.Kind == DialogKinds.Prompt ? DialogAnswer : null))
+            _ = _rt.Audit.WriteAsync("operator", "dialog.answered", operatorIdentity: OperatorIdentity,
+                details: $"tab={tab.TabId}; kind={d.Kind}; accepted={accept}; origin={d.Origin}");
+        RefreshDialog();
+    }
     public ObservableCollection<BrowserProfile> Profiles { get; } = [];
 
     [ObservableProperty] private BrowserProfile? _selectedProfile;

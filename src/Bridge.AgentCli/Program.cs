@@ -43,6 +43,7 @@ public static class Program
                 "html" => await cli.Get($"/tabs/{await cli.Tab()}/html"),
                 "network" => await cli.Get($"/tabs/{await cli.Tab()}/network" + Q(("filter", args.Opt("filter")), ("max", args.Opt("max")))),
                 "console" => await cli.Get($"/tabs/{await cli.Tab()}/console" + Q(("max", args.Opt("max")))),
+                "tables" => await cli.Get($"/tabs/{await cli.Tab()}/tables" + Q(("maxRows", args.Opt("max-rows")), ("index", args.Opt("index")))),
                 "screenshot" => await cli.Screenshot(),
                 "navigate" => await cli.Act("navigate", new JsonObject { ["url"] = args.Positional(0) ?? throw new UsageException("navigate <url>") }),
                 "back" => await cli.Act("back", []),
@@ -53,6 +54,12 @@ public static class Program
                 "dblclick" => await cli.Act("doubleClick", new JsonObject { ["target"] = cli.Target(required: true) }),
                 "rightclick" => await cli.Act("rightClick", new JsonObject { ["target"] = cli.Target(required: true) }),
                 "hover" => await cli.Act("hover", new JsonObject { ["target"] = cli.Target(required: true) }),
+                "dialog" => args.Positional(0) switch
+                {
+                    "accept" => await cli.Act("dialog", new JsonObject { ["accept"] = true, ["value"] = args.Opt("text") }),
+                    "dismiss" => args.Opt("text") is not null ? throw new UsageException("--text only goes with dialog accept.") : await cli.Act("dialog", new JsonObject { ["accept"] = false }),
+                    _ => throw new UsageException("dialog accept [--text \"answer\"] | dialog dismiss   (answers the page's open alert/confirm/prompt; see 'dialog' in snapshot)"),
+                },
                 "drag" => await cli.Act("drag", new JsonObject { ["target"] = cli.Target(required: true), ["destination"] = cli.Target(required: true, prefix: "to-") }),
                 "upload" => await cli.Act("upload", new JsonObject { ["target"] = cli.Target(required: true), ["files"] = cli.Files() }),
                 "fill" => await cli.Act("fill", new JsonObject { ["target"] = cli.Target(required: true), ["value"] = cli.Value() }),
@@ -167,6 +174,7 @@ public static class Program
           bridge status | tabs | health
           bridge snapshot [--tab <id>] [--max-text <n>]     page text + interactive elements (untrusted content)
           bridge html | network [--filter s] | console [--tab <id>]
+          bridge tables [--tab <id>] [--max-rows 100] [--index n]   tables and grids as rows of text (untrusted content)
           bridge screenshot [--tab <id>] --out <file.png>
           bridge recordings | recording-get <id>
           bridge knowledge-search <query> [--application a] [--tags t1,t2] [--include-drafts]
@@ -182,6 +190,8 @@ public static class Program
           bridge upload <target> (--file <path> | --files "a.pdf;b.pdf")   always needs approval; files from Documents,
                                 Desktop, Downloads or the bridge's uploads folder only
           bridge close-tab --tab <id>          tabs you or the page opened close without approval; the last tab stays open
+          bridge dialog accept [--text "answer"] | dialog dismiss     answer the page's alert/confirm/prompt/leave-page
+                                dialog (shown in snapshot as "dialog"; the page is paused until it's answered)
           bridge click  <target>                                [--task <id>]
           bridge fill   <target> (--value <v> | --value-stdin)   (use --value-stdin for anything sensitive)
           bridge select <target> --value <v>[,<v2>]

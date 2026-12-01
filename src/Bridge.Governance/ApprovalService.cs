@@ -38,6 +38,9 @@ public sealed class ApprovalService(IClock clock, IEventBus bus, IAuditWriter au
 
     public ApprovalRequest? GetForAction(string actionId) { lock (_gate) return _byId.Values.FirstOrDefault(a => a.ActionId == actionId); }
 
+    /// <summary>Tells the UI an approval's display changed (for example, its preview arrived). No state change.</summary>
+    public void NotifyChanged(ApprovalRequest request) => Changed?.Invoke(this, request);
+
     public ApprovalRequest Create(ApprovalRequest request)
     {
         request.State = ActionState.AwaitingApproval;

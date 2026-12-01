@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Bridge.Core.Contracts;
 using Bridge.Core.Models;
 using Bridge.Core.Util;
 using Bridge.Governance;
@@ -208,7 +209,7 @@ public sealed partial class ApprovalItemViewModel : ObservableObject
     public bool RequiresTypedConfirmation => Request.RequireTypedConfirmation;
     public string TypedConfirmationPrompt => $"Critical action. Type {Request.TypedConfirmationText} to confirm. Resource: {Request.TargetDescription}";
     // Uploads and drags are never widened (the dispatcher ignores grants for them), so the card doesn't offer it.
-    public bool CanWiden => Request.Risk < RiskLevel.Unknown && Request.ActionType is not (ActionType.Upload or ActionType.Drag);
+    public bool CanWiden => Request.Risk < RiskLevel.Unknown && Request.ActionType is not (ActionType.Upload or ActionType.Drag or ActionType.Dialog);
     /// <summary>Fill/select on a non-sensitive field: the operator may allow all form fields on this page for 10 minutes.</summary>
     public bool CanAllowPage => Request.ActionType is { } t && ActionDispatcher.CanGrantPage(t, Request.Risk, Request.SensitiveTarget);
 
@@ -232,7 +233,37 @@ public sealed partial class ApprovalItemViewModel : ObservableObject
         ExpiresIn = left > TimeSpan.Zero ? $"Expires in {left:mm\\:ss} (no response = not executed)" : "Expired";
     }
 
-    public void Refresh() => State = Request.State;
+    public void Refresh()
+    {
+        State = Request.State;
+        if (Request.Preview is not null && _preview is null) { OnPropertyChanged(nameof(PreviewImage)); OnPropertyChanged(nameof(HasPreview)); OnPropertyChanged(nameof(PreviewBoxes)); OnPropertyChanged(nameof(PreviewWidth)); OnPropertyChanged(nameof(PreviewHeight)); }
+    }
+
+    // ---- picture of the target (operator only; taken from the page as it was when the action was proposed)
+    private System.Windows.Media.Imaging.BitmapImage? _preview;
+    public bool HasPreview => Request.Preview is not null;
+    public double PreviewWidth => Request.Preview?.Width ?? 0;
+    public double PreviewHeight => Request.Preview?.Height ?? 0;
+    public IReadOnlyList<PreviewBox> PreviewBoxes => Request.Preview?.Boxes ?? [];
+    public System.Windows.Media.ImageSource? PreviewImage
+    {
+        get
+        {
+            if (_preview is not null || Request.Preview is not { } p) return _preview;
+            try
+            {
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.StreamSource = new System.IO.MemoryStream(p.Png);
+                bmp.EndInit();
+                bmp.Freeze();
+                _preview = bmp;
+            }
+            catch { _preview = null; }
+            return _preview;
+        }
+    }
 
     [RelayCommand]
     private void Yes()

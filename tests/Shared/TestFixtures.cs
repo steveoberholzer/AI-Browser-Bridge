@@ -33,6 +33,18 @@ public sealed class FakeBrowserController : IBrowserController
         public string Title = "";
         public string OpenedBy = TabOpeners.Operator;
         public List<SnapshotElement> Elements = [];
+        public PageDialog? Dialog;
+    }
+
+    public ConcurrentQueue<(string TabId, string DialogId, bool Accept, string? Text)> DialogAnswers { get; } = new();
+    public int PreviewCalls;
+
+    /// <summary>Simulates the page opening a JavaScript dialog (the page is paused until it's answered).</summary>
+    public PageDialog OpenDialog(string tabId, string kind, string message, string? defaultText = null)
+    {
+        var d = new PageDialog { Id = "dlg-" + Guid.NewGuid().ToString("N")[..8], Kind = kind, Message = message, DefaultText = defaultText, Origin = OriginUtil.GetOrigin(_tabs[tabId].Url), OpenedUtc = DateTimeOffset.UtcNow };
+        _tabs[tabId].Dialog = d;
+        return d;
     }
 
     public FakeBrowserController() => AddTab("http://127.0.0.1:5199/form.html");
@@ -71,7 +83,7 @@ public sealed class FakeBrowserController : IBrowserController
     private TabInfo Info(FakeTab t) => new()
     {
         TabId = t.Id, ProfileId = ActiveProfileId ?? "", DocumentGeneration = t.Generation, Url = t.Url, Origin = OriginUtil.GetOrigin(t.Url),
-        Title = t.Title, IsActive = t.Id == "tab-1", OpenedBy = t.OpenedBy,
+        Title = t.Title, IsActive = t.Id == "tab-1", OpenedBy = t.OpenedBy, Dialog = t.Dialog,
     };
 
     public IReadOnlyList<TabInfo> GetTabs() => _tabs.Values.OrderBy(t => t.Id).Select(Info).ToList();
@@ -147,6 +159,30 @@ public sealed class FakeBrowserController : IBrowserController
     }
 
     public Task StopAllAsync() { Interlocked.Increment(ref StopAllCalls); return Task.CompletedTask; }
+
+    public Task<IReadOnlyList<PageTable>> GetTablesAsync(string tabId, int maxRows, CancellationToken ct)
+    {
+        IReadOnlyList<IReadOnlyList<string>> rows = [["INV-1", "Contoso", "120.00"], ["INV-2", "Fabrikam", "80.50"], ["INV-3", "Northwind", "15.25"]];
+        return Task.FromResult<IReadOnlyList<PageTable>>([new PageTable
+        {
+            Index = 0, Name = "Invoices", Headers = ["Number", "Customer", "Amount"], Rows = rows.Take(maxRows).ToList(), RowCount = rows.Count, Truncated = maxRows < rows.Count,
+        }]);
+    }
+
+    public Task<TargetPreview?> CaptureTargetPreviewAsync(string tabId, ElementInfo target, ElementInfo? destination, CancellationToken ct)
+    {
+        Interlocked.Increment(ref PreviewCalls);
+        return Task.FromResult<TargetPreview?>(new TargetPreview([0x89, 0x50, 0x4E, 0x47], 200, 100, [new PreviewBox(10, 10, 50, 20, target.Name ?? "")]));
+    }
+
+    public Task<ActionExecutionResult> AnswerDialogAsync(string tabId, string dialogId, bool accept, string? text, CancellationToken ct)
+    {
+        var t = _tabs[tabId];
+        if (t.Dialog?.Id != dialogId) return Task.FromResult(ActionExecutionResult.Fail(ErrorCodes.StaleState, "dialog gone"));
+        t.Dialog = null;
+        DialogAnswers.Enqueue((tabId, dialogId, accept, text));
+        return Task.FromResult(ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { answered = true, accept }), Info(t)));
+    }
 
     public void ResetStarted() => ExecutionStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 }

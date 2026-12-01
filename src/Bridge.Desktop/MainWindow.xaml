@@ -192,13 +192,32 @@
         <ColumnDefinition Width="Auto" />
         <ColumnDefinition x:Name="PanelColumn" Width="440" MinWidth="0" />
       </Grid.ColumnDefinitions>
-      <Grid x:Name="BrowserHost" Background="{DynamicResource BrowserBg}">
-        <StackPanel x:Name="EmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center">
-          <Image Source="Assets/logo-256.png" Width="72" Height="72" Opacity="0.85" Margin="0,0,0,14" RenderOptions.BitmapScalingMode="HighQuality" />
-          <TextBlock Text="No tab open" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" />
-          <TextBlock Text="Select a profile, then press + or Ctrl+T." Style="{StaticResource Subtle}" FontSize="13" TextAlignment="Center" Margin="0,4,0,0" />
-        </StackPanel>
-      </Grid>
+      <DockPanel Grid.Column="0">
+        <Border DockPanel.Dock="Top" Visibility="{Binding HasDialog, Converter={StaticResource BoolToVis}}" Background="{DynamicResource CardBg}"
+                BorderBrush="{DynamicResource Accent}" BorderThickness="0,2,0,2" Padding="12,8" AutomationProperties.AutomationId="PageDialogBar">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+              <Button Content="{Binding DialogAcceptLabel}" Style="{StaticResource Primary}" Command="{Binding AcceptDialogCommand}" MinWidth="70" AutomationProperties.AutomationId="PageDialogAccept" />
+              <Button Content="{Binding DialogDismissLabel}" Command="{Binding DismissDialogCommand}" MinWidth="70" Margin="6,0,0,0"
+                      Visibility="{Binding DialogCanDismiss, Converter={StaticResource BoolToVis}}" AutomationProperties.AutomationId="PageDialogDismiss" />
+            </StackPanel>
+            <StackPanel>
+              <TextBlock Text="{Binding DialogHeading}" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding DialogMessage}" TextWrapping="Wrap" MaxHeight="120" Margin="0,2,0,0" />
+              <TextBox Text="{Binding DialogAnswer, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0" MaxWidth="500" HorizontalAlignment="Left" MinWidth="240"
+                       Visibility="{Binding DialogIsPrompt, Converter={StaticResource BoolToVis}}" AutomationProperties.Name="Answer to the page's question" />
+              <TextBlock Style="{StaticResource Subtle}" Margin="0,2,0,0" Text="The page is paused until this is answered. An agent may answer it instead, with your approval where needed." />
+            </StackPanel>
+          </DockPanel>
+        </Border>
+        <Grid x:Name="BrowserHost" Background="{DynamicResource BrowserBg}">
+          <StackPanel x:Name="EmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Image Source="Assets/logo-256.png" Width="72" Height="72" Opacity="0.85" Margin="0,0,0,14" RenderOptions.BitmapScalingMode="HighQuality" />
+            <TextBlock Text="No tab open" FontSize="16" FontWeight="SemiBold" TextAlignment="Center" />
+            <TextBlock Text="Select a profile, then press + or Ctrl+T." Style="{StaticResource Subtle}" FontSize="13" TextAlignment="Center" Margin="0,4,0,0" />
+          </StackPanel>
+        </Grid>
+      </DockPanel>
       <GridSplitter x:Name="Splitter" Grid.Column="1" Width="6" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext" />
       <TabControl x:Name="SidePanel" Grid.Column="2" AutomationProperties.AutomationId="SidePanel">
         <TabItem Header="Activity" ToolTip="Agent activity" AutomationProperties.AutomationId="ActivityTab"><v:ActivityView DataContext="{Binding Activity}" /></TabItem>

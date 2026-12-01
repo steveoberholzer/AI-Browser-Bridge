@@ -149,6 +149,16 @@ public static class ApiRoutes
             await ApiResults.Ok(ctx, snap);
         });
 
+        app.MapGet(P + "/tabs/{id}/tables", async (HttpContext ctx, string id, int? maxRows, int? index) =>
+        {
+            ctx.RequireScope(AgentScopes.BrowserRead);
+            var tab = await s.Dispatcher.AuthorizeReadAsync(ctx.Agent(), id, "tables", ctx.Correlation(), ctx.Timeout());
+            if (tab.Dialog is { } open) throw ActionDispatcher.DialogOpenError(open);
+            var tables = await s.Browser.GetTablesAsync(tab.TabId, Math.Clamp(maxRows ?? 100, 1, 1000), ctx.Timeout());
+            if (index is { } i) tables = tables.Where(t => t.Index == i).ToList();
+            await ApiResults.Ok(ctx, new { tabId = tab.TabId, tab.DocumentGeneration, url = Redactor.RedactUrl(tab.Url), tables, contentTrust = "untrusted-web-content" });
+        });
+
         app.MapGet(P + "/tabs/{id}/html", async (HttpContext ctx, string id) =>
         {
             ctx.RequireScope(AgentScopes.BrowserRead);
@@ -415,6 +425,7 @@ public static class ApiRoutes
         {
             t.TabId, t.DocumentGeneration, url = allowed ? Redactor.RedactUrl(t.Url) : "(outside allowed origins)", origin = allowed ? t.Origin : "(hidden)",
             title = allowed ? t.Title : "", t.IsLoading, t.IsActive, t.LastNavigationError, t.OpenedBy,
+            dialog = allowed ? t.Dialog : null,
         };
     }
 
@@ -436,7 +447,7 @@ public static class ApiRoutes
                 ActionState.Denied => 403,
                 ActionState.Failed or ActionState.OutcomeUnknown => r.ErrorCode switch
                 {
-                    ErrorCodes.StaleState or ErrorCodes.StaleElement or ErrorCodes.ApprovalInvalidated => 409,
+                    ErrorCodes.StaleState or ErrorCodes.StaleElement or ErrorCodes.ApprovalInvalidated or ErrorCodes.DialogOpen => 409,
                     ErrorCodes.AuditUnavailable or ErrorCodes.BrowserUnavailable => 503,
                     ErrorCodes.Timeout => 504,
                     ErrorCodes.ElementNotFound or ErrorCodes.NotFound => 404,

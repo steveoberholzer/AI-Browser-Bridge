@@ -30,6 +30,7 @@ public static partial class ActionValidator
             ActionType.Hover => ["target"],
             ActionType.Drag => ["target", "destination"],
             ActionType.Upload => ["target", "files"],
+            ActionType.Dialog => ["accept", "value"],
             ActionType.Fill => ["target", "value"],
             ActionType.Select => ["target", "value", "values"],
             ActionType.Key => ["key", "modifiers", "target"],
@@ -45,7 +46,7 @@ public static partial class ActionValidator
         {
             ["url"] = r.Url is not null, ["target"] = r.Target is not null, ["value"] = r.Value is not null, ["values"] = r.Values is not null,
             ["key"] = r.Key is not null, ["modifiers"] = r.Modifiers is not null, ["deltaX"] = r.DeltaX is not null, ["deltaY"] = r.DeltaY is not null,
-            ["destination"] = r.Destination is not null, ["files"] = r.Files is not null,
+            ["destination"] = r.Destination is not null, ["files"] = r.Files is not null, ["accept"] = r.Accept is not null,
             ["wait"] = r.Wait is not null, ["script"] = r.Script is not null, ["cdpMethod"] = r.CdpMethod is not null, ["cdpParams"] = r.CdpParams is not null,
         };
         var unexpected = present.Where(kv => kv.Value && !allowed.Contains(kv.Key)).Select(kv => kv.Key).ToList();
@@ -80,6 +81,11 @@ public static partial class ActionValidator
                 if (r.Files is null || r.Files.Count == 0) Fail("'files' is required for upload.");
                 if (r.Files!.Count > UploadFiles.MaxFiles) Fail($"At most {UploadFiles.MaxFiles} files per upload.");
                 if (r.Files.Any(f => string.IsNullOrWhiteSpace(f) || f.Length > 1024)) Fail("Each file must be a path of at most 1024 characters.");
+                break;
+            case ActionType.Dialog:
+                if (r.Accept is null) Fail("'accept' is required for dialog: true for OK / Leave, false for Cancel / Stay.");
+                if (r.Value is not null && r.Accept != true) Fail("'value' (a prompt's answer) only goes with accept: true.");
+                if (r.Value is { Length: > 10_000 }) Fail("'value' exceeds 10000 characters.");
                 break;
             case ActionType.Fill:
                 RequireTarget(r);

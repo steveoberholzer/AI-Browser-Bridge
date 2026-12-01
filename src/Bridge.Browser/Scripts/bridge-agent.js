@@ -388,6 +388,88 @@
     return { ok: true, x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y };
   }
 
+  // Where the target (and drop target) are in the viewport, for the approval card's picture. Never scrolls or changes the page.
+  function previewRects(ref1, ref2, gen) {
+    const boxes = [];
+    for (const ref of [ref1, ref2]) {
+      if (!ref) continue;
+      const r = elementByRef(ref, gen); if (r.error) return r;
+      if (r.el.ownerDocument !== document) return { error: 'UNSUPPORTED', message: 'No preview for elements inside frames.' };
+      const b = r.el.getBoundingClientRect();
+      boxes.push({ x: b.left, y: b.top, w: b.width, h: b.height });
+    }
+    const vv = window.visualViewport;
+    return { ok: true, boxes: boxes, pageX: vv ? vv.pageLeft : scrollX, pageY: vv ? vv.pageTop : scrollY, vw: innerWidth, vh: innerHeight };
+  }
+
+  // Tables and ARIA grids as rows of text. Values of sensitive fields inside cells are never read.
+  function cellText(cell) {
+    const parts = [];
+    const t = (cell.innerText || cell.textContent || '').replace(/\s+/g, ' ').trim();
+    if (t) parts.push(t);
+    for (const c of cell.querySelectorAll('input,select,textarea')) {
+      if (sensitivity(c)) continue;
+      const type = (c.getAttribute('type') || '').toLowerCase();
+      if (type === 'checkbox' || type === 'radio') parts.push(c.checked ? '[x]' : '[ ]');
+      else if (c.tagName === 'SELECT') parts.push(Array.from(c.selectedOptions).map(o => o.label || o.text).join(', '));
+      else if (type !== 'button' && type !== 'submit' && type !== 'hidden' && c.value) parts.push(c.value);
+    }
+    return clean(parts.join(' '), 300) || '';
+  }
+
+  // Only an explicit label: a table's text content is not its name.
+  function tableLabel(el) {
+    const aria = el.getAttribute('aria-label');
+    if (aria && aria.trim()) return clean(aria, 120);
+    const by = el.getAttribute('aria-labelledby');
+    if (by) {
+      const root = rootOf(el);
+      const t = by.split(/\s+/).map(id => { const n = root.getElementById(id); return n ? n.textContent : ''; }).join(' ');
+      if (t.trim()) return clean(t, 120);
+    }
+    return null;
+  }
+
+  function tables(maxRows) {
+    maxRows = Math.max(1, Math.min(1000, maxRows | 0));
+    const found = [];
+    walk(document, { frame: null, frameUrl: null, shadow: false, offset: { x: 0, y: 0 } }, (el, ctx) => {
+      const role = (el.getAttribute('role') || '').toLowerCase();
+      if ((el.tagName === 'TABLE' && role !== 'presentation' && role !== 'none') || role === 'table' || role === 'grid' || role === 'treegrid')
+        found.push({ el: el, ctx: ctx });
+    }, []);
+    const out = [];
+    for (const { el, ctx } of found) {
+      if (out.length >= 50) break;
+      if (!isVisible(el)) continue;
+      const html = el.tagName === 'TABLE' && !el.getAttribute('role');
+      let rows;
+      if (el.tagName === 'TABLE') rows = Array.from(el.rows).map(r => Array.from(r.cells));
+      else {
+        const owner = n => n.parentElement && n.parentElement.closest('[role=table],[role=grid],[role=treegrid]');
+        rows = Array.from(el.querySelectorAll('[role=row]')).filter(r => owner(r) === el || r.closest('[role=table],[role=grid],[role=treegrid]') === el)
+          .map(r => Array.from(r.querySelectorAll('[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]')).filter(c => c.closest('[role=row]') === r));
+      }
+      rows = rows.filter(r => r.length > 0);
+      if (rows.length === 0) continue;
+      const isHeader = c => c.tagName === 'TH' || (c.getAttribute('role') || '') === 'columnheader';
+      let headers = [], start = 0;
+      const head = el.tagName === 'TABLE' && el.tHead && el.tHead.rows.length ? Array.from(el.tHead.rows[el.tHead.rows.length - 1].cells) : null;
+      if (head) { headers = head.map(cellText); start = el.tHead.rows.length; }
+      else if (rows[0].every(isHeader)) { headers = rows[0].map(cellText); start = 1; }
+      const data = rows.slice(start);
+      // A one-row table with no header is usually layout, not data.
+      if (headers.length === 0 && data.length < 2) continue;
+      const caption = el.tagName === 'TABLE' && el.caption ? clean(el.caption.innerText, 120) : null;
+      out.push({
+        index: out.length, kind: html ? 'table' : 'grid', name: caption || tableLabel(el), headers: headers,
+        rows: data.slice(0, maxRows).map(r => r.map(cellText)), rowCount: data.length, truncated: data.length > maxRows,
+        frameUrl: ctx.frameUrl || null,
+      });
+    }
+    return { ok: true, tables: out };
+  }
+
   function domClick(ref, gen) {
     const r = elementByRef(ref, gen);
     if (r.error) return r;
@@ -425,9 +507,14 @@
     return { ok: true };
   }
 
+  // Values the bridge itself committed: the browser fires its own change for them again when the field loses focus,
+  // which would otherwise record the same step twice (however long the next approval takes).
+  const bridgeCommitted = new WeakMap();
+
   function commit(ref, gen) {
     const r = elementByRef(ref, gen);
     if (r.error) return r;
+    bridgeCommitted.set(r.el, r.el.value);
     r.el.dispatchEvent(new Event('change', { bubbles: true }));
     const v = r.el.isContentEditable ? r.el.textContent : r.el.value;
     return { ok: true, valueLength: (v || '').length, value: sensitivity(r.el) ? null : clean(v, 200) };
@@ -587,6 +674,11 @@
     else if (tag === 'input' || tag === 'textarea') {
       const type = (el.getAttribute('type') || '').toLowerCase();
       if (['checkbox', 'radio'].includes(type)) return; // captured as click
+      if (e.isTrusted && bridgeCommitted.has(el)) {
+        const same = bridgeCommitted.get(el) === el.value;
+        bridgeCommitted.delete(el);
+        if (same) return; // the blur repeating the bridge's own commit
+      }
       clearTimeout(debounced.get(el));
       post('change', el, el.value); // committed value only: never raw keystrokes
     }
@@ -647,7 +739,7 @@
 
   const api = Object.freeze({
     version: 1,
-    setGeneration, snapshot, resolve, prepareClick, dragPoints, domClick, focusAndClear, setValue, commit, select, focus, scroll, inspect, sanitisedHtml, waitState,
+    setGeneration, snapshot, resolve, prepareClick, dragPoints, previewRects, tables, domClick, focusAndClear, setValue, commit, select, focus, scroll, inspect, sanitisedHtml, waitState,
     announce, frameRect, frameHit,
     setRecording: on => { recording = !!on; return recording; },
     isRecording: () => recording,

@@ -109,11 +109,11 @@ public sealed class PolicyEvaluator(RuleSet rules, LeaseService leases) : IPolic
         {
             case OperatingMode.ReadOnly:
                 if (risk == RiskLevel.Safe) return AllowByMode();
-                if (risk == RiskLevel.Low && (ActionTypeInfo.IsNavigation(ctx.Type) || ctx.Type is ActionType.Close or ActionType.Hover)) return AllowByMode();
+                if (risk == RiskLevel.Low && (ActionTypeInfo.IsNavigation(ctx.Type) || ctx.Type is ActionType.Close or ActionType.Hover or ActionType.Dialog)) return AllowByMode();
                 return Deny(ErrorCodes.ModeDenied, $"Read Only mode permits observation and safe navigation only ({riskReason}).", risk);
             case OperatingMode.Trusted:
                 if (risk <= RiskLevel.Low) return AllowByMode();
-                if (risk == RiskLevel.Medium && ctx.Type is ActionType.Fill or ActionType.Select or ActionType.Navigate or ActionType.Key or ActionType.Click or ActionType.DoubleClick)
+                if (risk == RiskLevel.Medium && ctx.Type is ActionType.Fill or ActionType.Select or ActionType.Navigate or ActionType.Key or ActionType.Click or ActionType.DoubleClick or ActionType.Dialog)
                     return AllowByMode();
                 return Approval(riskReason);
             default: // Supervised (and any unexpected value)
@@ -215,6 +215,17 @@ public static partial class RiskClassifier
                 var dest = ctx.Destination.Name ?? "";
                 if (Destructive().IsMatch(dest) || DropBin().IsMatch(dest)) return (RiskLevel.High, $"drops onto '{Redactor.Truncate(dest, 40)}'");
                 return (RiskLevel.Medium, $"drag '{Redactor.Truncate(el.Name, 30)}' onto '{Redactor.Truncate(dest, 30)}' (moves or reorders content)");
+            }
+            case ActionType.Dialog:
+            {
+                if (ctx.Dialog is not { } d) return (RiskLevel.Unknown, "no dialog is open");
+                if (ctx.Action.Accept != true) return (RiskLevel.Low, $"dismisses the page's {d.Kind} (Cancel / Stay)");
+                var msg = d.Message ?? "";
+                if (d.Kind == DialogKinds.Alert) return (RiskLevel.Low, "closes an alert (its only button is OK)");
+                if (d.Kind == DialogKinds.BeforeUnload) return (RiskLevel.Medium, "leaves the page; anything unsaved on it is lost");
+                if (Destructive().IsMatch(msg)) return (RiskLevel.High, $"confirms a destructive question: '{Redactor.Truncate(msg, 60)}'");
+                if (HighImpact().IsMatch(msg)) return (RiskLevel.High, $"confirms a high-impact question: '{Redactor.Truncate(msg, 60)}'");
+                return (RiskLevel.Medium, $"answers OK to the page's {d.Kind}: '{Redactor.Truncate(msg, 60)}'");
             }
             case ActionType.Close:
                 return ctx.Tab?.OpenedBy is TabOpeners.Agent or TabOpeners.Page

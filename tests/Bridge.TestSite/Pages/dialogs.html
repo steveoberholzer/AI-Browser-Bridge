@@ -1,0 +1,55 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Dialogs and tables - Fixture</title>
+<style>
+body{font-family:Segoe UI,system-ui,sans-serif;margin:2rem;max-width:900px;color:#1b1b1f}
+.card{border:1px solid #ccc;border-radius:6px;padding:1rem;margin:1rem 0}
+table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:.3rem .6rem}
+[role=grid]{display:inline-block;border:1px solid #bbb}[role=row]{display:flex}[role=gridcell],[role=columnheader]{width:140px;padding:.3rem;border-bottom:1px solid #ddd}
+#status{font-weight:600;margin-top:1rem}
+</style></head><body>
+<nav><a href="/">Home</a></nav>
+<h1>Page dialogs and tables</h1>
+
+<div class="card"><h2>Dialogs</h2>
+  <p id="draft">Draft: Quarterly plan</p>
+  <button type="button" id="del">Remove draft</button>
+  <button type="button" id="notice">Show notice</button>
+  <button type="button" id="rename">Rename draft</button>
+  <label><input type="checkbox" id="dirty"> I have unsaved changes</label>
+</div>
+
+<div class="card"><h2>Invoices</h2>
+  <table id="invoices">
+    <caption>Open invoices</caption>
+    <thead><tr><th>Number</th><th>Customer</th><th>Amount</th><th>Paid</th></tr></thead>
+    <tbody>
+      <tr><td>INV-1001</td><td>Contoso</td><td>120.00</td><td><input type="checkbox" checked aria-label="Paid INV-1001"></td></tr>
+      <tr><td>INV-1002</td><td>Fabrikam</td><td>80.50</td><td><input type="checkbox" aria-label="Paid INV-1002"></td></tr>
+      <tr><td>INV-1003</td><td>Northwind</td><td>15.25</td><td><input type="checkbox" aria-label="Paid INV-1003"></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="card"><h2>Team</h2>
+  <div role="grid" aria-label="Team members">
+    <div role="row"><div role="columnheader">Name</div><div role="columnheader">Role</div><div role="columnheader">Access code</div></div>
+    <div role="row"><div role="gridcell">Ana</div><div role="gridcell">Owner</div><div role="gridcell"><input type="password" value="s3cret-ana" aria-label="Access code Ana"></div></div>
+    <div role="row"><div role="gridcell">Ben</div><div role="gridcell">Editor</div><div role="gridcell"><input type="password" value="s3cret-ben" aria-label="Access code Ben"></div></div>
+  </div>
+</div>
+
+<div id="status" role="status">Ready</div>
+<script>
+const status = t => { document.getElementById('status').textContent = t; };
+document.getElementById('del').addEventListener('click', () => {
+  if (confirm('Delete the draft "Quarterly plan" permanently?')) { document.getElementById('draft').textContent = 'Draft: (none)'; status('Draft deleted'); }
+  else status('Kept the draft');
+});
+document.getElementById('notice').addEventListener('click', () => { alert('The system will be down for maintenance at 6pm.'); status('Notice read'); });
+document.getElementById('rename').addEventListener('click', () => {
+  const name = prompt('New name for the draft:', 'Quarterly plan');
+  if (name === null) status('Rename cancelled');
+  else { document.getElementById('draft').textContent = 'Draft: ' + name; status('Renamed to ' + name); }
+});
+window.addEventListener('beforeunload', e => { if (document.getElementById('dirty').checked) { e.preventDefault(); e.returnValue = ''; } });
+</script>
+</body></html>

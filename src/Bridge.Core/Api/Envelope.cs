@@ -76,6 +76,7 @@ public static class ErrorCodes
     public const string PayloadTooLarge = "PAYLOAD_TOO_LARGE";
     public const string Conflict = "CONFLICT";
     public const string Internal = "INTERNAL_ERROR";
+    public const string DialogOpen = "DIALOG_OPEN";
 }
 
 /// <summary>Thrown by bridge services to map to a stable API error.</summary>
@@ -86,4 +87,13 @@ public class BridgeException(string code, string message, int httpStatus = 400, 
     public int HttpStatus { get; } = httpStatus;
     public bool Retryable { get; } = retryable;
     public object? Details { get; } = details;
+}
+
+/// <summary>The error for anything tried while a page dialog is open (the page is paused until it's answered).</summary>
+public static class DialogErrors
+{
+    public static string Message(Bridge.Core.Models.PageDialog d) =>
+        $"The page is showing a {d.Kind} dialog and is paused until it's answered: \"{Bridge.Core.Util.Redactor.Truncate(d.Message, 200)}\". Answer it with the dialog action (accept or dismiss) first.";
+
+    public static BridgeException Open(Bridge.Core.Models.PageDialog d) => new(ErrorCodes.DialogOpen, Message(d), 409, details: d);
 }

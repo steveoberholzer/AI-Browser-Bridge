@@ -27,9 +27,20 @@ public interface IBrowserController
     Task<ActionExecutionResult> ExecuteAsync(string tabId, BrowserActionRequest action, ElementInfo? resolved, long expectedGeneration, CancellationToken ct);
     /// <summary>Emergency: stop navigation in every tab and cancel what can be cancelled.</summary>
     Task StopAllAsync();
+    /// <summary>Tables and grids on the page (read-only), with at most maxRows data rows each.</summary>
+    Task<IReadOnlyList<PageTable>> GetTablesAsync(string tabId, int maxRows, CancellationToken ct);
+    /// <summary>A cropped picture of the target (and drop target) for the approval card, or null if it can't be taken. Never changes the page.</summary>
+    Task<TargetPreview?> CaptureTargetPreviewAsync(string tabId, ElementInfo target, ElementInfo? destination, CancellationToken ct);
+    /// <summary>Answers the tab's open dialog, if it is still the one with this id. Has already passed governance.</summary>
+    Task<ActionExecutionResult> AnswerDialogAsync(string tabId, string dialogId, bool accept, string? text, CancellationToken ct);
 }
 
 public sealed record ScreenshotClip(double X, double Y, double Width, double Height);
+
+/// <summary>Picture for an approval card: PNG bytes plus the boxes to outline, in image pixels.</summary>
+public sealed record TargetPreview(byte[] Png, int Width, int Height, IReadOnlyList<PreviewBox> Boxes);
+
+public sealed record PreviewBox(double X, double Y, double Width, double Height, string Label);
 
 public sealed record PolicyContext
 {
@@ -43,6 +54,8 @@ public sealed record PolicyContext
     public ElementInfo? Element { get; init; }
     /// <summary>Drag: the resolved drop target.</summary>
     public ElementInfo? Destination { get; init; }
+    /// <summary>Dialog: the dialog being answered.</summary>
+    public PageDialog? Dialog { get; init; }
     /// <summary>Origin the action applies to (navigation target for navigate).</summary>
     public string? TargetOrigin { get; init; }
     public OperatingMode Mode { get; init; }

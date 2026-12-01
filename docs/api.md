@@ -71,6 +71,7 @@ action runs if it can't be audited) · `OUTCOME_UNKNOWN` · `INVALID_HOST` · `I
 | `GET /tabs/{id}/screenshot?x&y&width&height` | read | PNG with an `X-Document-Generation` header |
 | `GET /tabs/{id}/network?filter&max` | read | Request metadata only; sensitive headers are redacted and bodies are never captured |
 | `GET /tabs/{id}/console?max` | read | Console messages (redacted) |
+| `GET /tabs/{id}/tables?maxRows&index` | read | Tables (`<table>`) and grids (`role=table/grid/treegrid`) as `headers` and `rows` of text, with `rowCount` and `truncated` (default 100 rows, max 1000). Untrusted, redacted; values of sensitive fields in cells are never read; checkboxes read as `[x]`/`[ ]`. Top document and same-origin frames only. `DIALOG_OPEN` (409) while a dialog is open. |
 | `POST /actions` | act | Submit a typed action (below). Supports the `Idempotency-Key` header or an `idempotencyKey` field. |
 | `GET /actions/{id}` · `POST /actions/{id}/cancel` | read · act | Status · cancel your own queued or pending action |
 | `POST /tasks` · `GET /tasks/{id}` · `POST /tasks/{id}/complete` | act | Task lifecycle. Completing a task ends task-scoped rules and leases. |
@@ -101,6 +102,7 @@ action runs if it can't be audited) · `OUTCOME_UNKNOWN` · `INVALID_HOST` · `I
 | `navigate` | `url` | Low (same or allowed origin); Medium (other origin when the profile lists none); **High** if the URL looks like an action (`delete`, `remove`, `logout`, `approve`, `action=`, `/do/`, …); Prohibited for non-http(s) schemes |
 | `back`, `forward`, `reload` | | Low |
 | `hover` | `target` | Low (allowed in Read Only) |
+| `dialog` | `accept` (true = OK / Leave, false = Cancel / Stay), `value` (a prompt's answer, with accept only) | Answers the dialog the page is showing (`dialog` in snapshots, tabs and action results). Dismissing and closing an alert are Low (allowed in Read Only); accepting a confirm or prompt is Medium, High when the message reads as destructive or high-impact; leaving a page is Medium. The answer applies only to the dialog that was open when proposed (`APPROVAL_INVALIDATED`/`STALE_STATE` otherwise). Never covered by batch/task grants. While a dialog is open every other action except `close` gets `DIALOG_OPEN` (409). An action that makes the page open a dialog returns as soon as it opens, with `data.dialog`; a navigation stopped by a leave-page question fails with `DIALOG_OPEN` and nothing has changed yet. |
 | `doubleClick` | `target`, `modifiers` | As for `click` on the same element |
 | `rightClick` | `target`, `modifiers` | Low (opens a context menu; choosing an item is a separate click) |
 | `drag` | `target`, `destination` (element targets, not coordinates) | Medium; High when the drop target's name looks destructive (trash, bin, delete, remove, archive, discard). Both elements must be visible together and in the top-level page. Never covered by batch/task grants. |

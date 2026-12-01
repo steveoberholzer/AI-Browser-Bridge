@@ -133,7 +133,9 @@ public sealed class HelpWindow : Window
             "Hover and right-click are Low. A double-click is rated like a click on the same control.",
             "Drag and drop is Medium, and High when the drop target looks destructive (Trash, Delete, Archive). Its card says where the item will be dropped.",
             "File upload is always High, so it always asks, in every mode except an unrestricted lease. The card lists each file, its size and its folder. Files can only come from Documents, Desktop, Downloads or the uploads folder in the bridge's data folder, never hidden folders or links. If a file changes after you see the card, the upload is refused.",
-            "Uploads and drags never offer Batch or Task grants: each one asks."),
+            "Uploads and drags never offer Batch or Task grants: each one asks.",
+            "Page dialogs (alerts, \"Are you sure?\" questions, prompts, \"Leave this page?\") appear in a bar above the page, and the page waits until they're answered. Answer them yourself there, or let the agent answer: Cancel/Stay and closing an alert are Low; OK to a delete-like question is High and asks you; leaving a page is Medium. An approved answer only applies to that one dialog.",
+            "Most cards show a picture of the page with the target outlined in red (the drop target in blue). It's taken when the agent asks, and is kept only on the card."),
         H2("Modes and overrides"),
         Bullets(
             "Read Only: observation and safe navigation only.",

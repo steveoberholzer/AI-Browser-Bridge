@@ -23,10 +23,10 @@ Things that weren't tested are listed as such.
 
 | Project | Passed | Failed | What it covers |
 |---|---|---|---|
-| Bridge.UnitTests | **108** | 0 | Pointer actions (hover/right-click/double-click/drag risk, Read Only, no grant widening, upload approval in Trusted, file-swap refusal, upload folder checks, validator, hash binding), Session report (a real task: allowed, approved and declined actions, a question, agent text encoded, audit check; decision classification), closing a tab (risk by who opened it, Read Only, task required), policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, page grants (other fields yes; secrets, clicks, a new page, stop and expiry no; queued requests approved), profile templates, frame snapshot merging, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions (rendered markdown follows status), rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
-| Bridge.IntegrationTests | **50** | 0 | MCP server over real pipes (pointer tools listed, upload needs full paths, drag held for approval; close_tab: needs a tab, closes an agent-opened tab without approval, holds the operator's tab; protocol negotiation, tool schemas, no approve/mode/lease/script tools, pending then approved, denial, pairing without exposing the token, bridge not running). Real Kestrel host: public vs authenticated routes, every route rejects unauthenticated calls, bad Host, CORS preflight refused, malformed and unknown JSON, oversized body, loopback-only listener, missing scope, rate limit, pairing returns the token once, safe read, blocked then approved delete, denials, privileged script, stale generation and locator, cross-agent isolation, parallel requests serialised, audit failure 503, emergency stop over HTTP, idempotency header, screenshot, question round trip, proposals need review, recording visibility, SSE with `Last-Event-ID` replay, OpenAPI contract (every mapped route is documented) |
+| Bridge.UnitTests | **116** | 0 | Page dialogs (blocking, risk per kind, Read Only dismiss, answer bound to its dialog, no grant widening, validator, hash), approval preview attached but never serialised, Pointer actions (hover/right-click/double-click/drag risk, Read Only, no grant widening, upload approval in Trusted, file-swap refusal, upload folder checks, validator, hash binding), Session report (a real task: allowed, approved and declined actions, a question, agent text encoded, audit check; decision classification), closing a tab (risk by who opened it, Read Only, task required), policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, page grants (other fields yes; secrets, clicks, a new page, stop and expiry no; queued requests approved), profile templates, frame snapshot merging, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions (rendered markdown follows status), rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
+| Bridge.IntegrationTests | **52** | 0 | Tables endpoint; 409 DIALOG_OPEN while a dialog is open, dialog in tabs; MCP server over real pipes (pointer tools listed, upload needs full paths, drag held for approval; close_tab: needs a tab, closes an agent-opened tab without approval, holds the operator's tab; protocol negotiation, tool schemas, no approve/mode/lease/script tools, pending then approved, denial, pairing without exposing the token, bridge not running). Real Kestrel host: public vs authenticated routes, every route rejects unauthenticated calls, bad Host, CORS preflight refused, malformed and unknown JSON, oversized body, loopback-only listener, missing scope, rate limit, pairing returns the token once, safe read, blocked then approved delete, denials, privileged script, stale generation and locator, cross-agent isolation, parallel requests serialised, audit failure 503, emergency stop over HTTP, idempotency header, screenshot, question round trip, proposals need review, recording visibility, SSE with `Last-Event-ID` replay, OpenAPI contract (every mapped route is documented) |
 | Bridge.UiTests | **40** | 0 | CLI exit code for an action that failed after waiting (HTTP 200, status failed). Help: finding bridge.exe (beside the app, or in a source checkout) and the docs folder; the Codex TOML and Claude Code command snippets (quoting and escaping). The real WPF window's stop shortcuts are bound. Approval card Yes/No/Chat → back to decision. Cancellation. Expiry. Typed confirmation for a critical PROD delete. Emergency stop and resume. Unrestricted can't be picked as a mode. Lease warning acknowledgement and `UNRESTRICTED` typed confirmation. Red banner and countdown. Restore Safety Gates. Lease expiry. Restart safe mode (new runtime on the same database: Supervised, unconfirmed, no leases, pairing kept). Download/permission prompt defaults to No. Org restrictions load from the documented path and fail closed. Network log: blocked requests logged once, out-of-process frame documents added without duplicates. CLI argument parsing, exit codes, DPAPI token store. |
-| **Total** | **198** | **0** | |
+| **Total** | **208** | **0** | |
 
 One full-suite run had a single failure in the UI test `NetworkLogTests.Request_blocked_in_read_only_is_logged_once_whether_or_not_devtools_reports_it` (code not touched by this change). It passed in 6 isolated reruns and 4 further full UI-suite runs, so it looks timing-sensitive; it hasn't been investigated yet.
 
@@ -34,7 +34,7 @@ One full-suite run had a single failure in the UI test `NetworkLogTests.Request_
 
 This drives the real desktop app, with real WebView2 and the real `bridge` CLI, against the local test site. It uses
 a throw-away data folder, and the operator side is driven through Windows UI Automation. Latest full pass on
-2026-12-01: **40 / 40 steps passed**, including 7a (page grant), 7b (MCP server), 17a (close tab), 17b–17e (pointer actions) and 28a (session report). `-Only <pattern>` runs the setup steps plus the matching steps. Note: steps 21 to 23 send
+2026-12-01: **43 / 43 steps passed** (2026-12-02), including 7a (page grant), 7b (MCP server), 17a (close tab), 17b–17e (pointer actions), 17f–17h (page dialogs, card preview, tables) and 28a (session report). `-Only <pattern>` runs the setup steps plus the matching steps. Note: steps 21 to 23 send
 synthetic keystrokes, and Windows refuses them ("Access is denied") while a Remote Desktop session is idle or
 locked. Run the script with an active desktop.
 
@@ -64,6 +64,9 @@ locked. Run the script with an active desktop.
 17c. **Double-click** on an unrecognised control asks first, then runs.
 17d. **Drag and drop**: an HTML5 card moves to the Done column, and a mouse-event slider moves to its end, each after approval.
 17e. **Upload**: a file outside the allowed folders is refused (`OUT_OF_SCOPE`). Two approved files reach the page through a file field (their contents are read by the page), and one through a button that opens a hidden file field. A file changed after the proposal is refused (`APPROVAL_INVALIDATED`), and its new content never reaches the page.
+17f. **Page dialogs (confirm)**: clicking "Remove draft" asks first, and its card shows a picture with the button outlined. The confirm appears in the snapshot and blocks other actions (`DIALOG_OPEN`). Dismiss keeps the draft; an approved OK deletes it.
+17g. **Page dialogs (alert, prompt, leave page)**: the operator's dialog bar appears; an alert is closed without a prompt; a prompt is answered "Q3 plan" after approval; with unsaved changes, navigating away stops at the leave-page question (stay keeps the page; an approved leave goes).
+17h. **Tables**: an HTML table and an ARIA grid come back as headers and rows; password values in grid cells never appear.
 17a. **Close tab**: the popup's tab (`openedBy: page`) closes without approval. `close-tab` without `--tab` is a usage error, and closing the operator's own tab is held for approval (then cancelled, and the tab stays open).
 18. A download prompts the operator; declining saves nothing.
 19. Read Only mode: the page's POST is blocked in the browser (403), the server never receives it, and the network log lists it exactly once, flagged blocked.
@@ -81,7 +84,7 @@ locked. Run the script with an active desktop.
 28. Close and reopen: Supervised, profile unconfirmed, no lease.
 29. A second agent pairs after the restart, retrieves the approved procedure, and can't act without the `browser:act` scope.
 
-(Steps 4 and 6 are two script steps each, and 7a, 7b, 17a–17e, 19a and 28a are their own steps, giving 40 in total.)
+(Steps 4 and 6 are two script steps each, and 7a, 7b, 17a–17h, 19a and 28a are their own steps, giving 43 in total.)
 
 The definition of done (spec §16) is covered by steps 2, 7, 9, 11, 23–29, plus the UI tests for "changed proposal
 requires fresh approval" and the audit inspection in step 27.
@@ -294,14 +297,74 @@ missing, relative, network and duplicate checks; validator; hash binding), the M
 required, drag held for approval), CLI exit-code tests, and four E2E steps on the real app. **Not yet tried on a real
 third-party site.**
 
+## Page dialogs, approval card previews and reading tables
+
+**Page dialogs (alert, confirm, prompt, leave page).**
+- **The problem it fixes:** WebView2's own dialogs were on before, so a dialog blocked the page until the operator
+  clicked it, and agents couldn't see it.
+- **How it works:**
+  - Native dialogs are now off. The bridge catches each dialog (`ScriptDialogOpening` with a deferral) and shows it in
+    a bar above the page, where the operator can answer it.
+  - Agents see it as `dialog` in snapshots, tabs and action results.
+  - While a dialog is open, the page is paused. Every agent action except `close` and `dialog` gets `DIALOG_OPEN`
+    (409), and page script calls are refused rather than left to hang.
+  - If an action makes the page open a dialog, the action returns as soon as the dialog opens, with `data.dialog`. A
+    click doesn't wait on the paused page.
+  - A navigation stopped by a leave-page question fails with `DIALOG_OPEN`, and nothing has changed yet.
+- **The `dialog` action:**
+  - CLI: `bridge dialog accept [--text]` and `bridge dialog dismiss`. MCP: `dialog`.
+  - Risk: dismissing and closing an alert are Low (also allowed in Read Only). Accepting a confirm or prompt is Medium,
+    and High when the message reads as destructive or high-impact. Leaving a page is Medium.
+  - An approved answer applies only to the dialog that was open when it was proposed.
+  - Dialog answers are never widened by batch or task grants.
+  - Operator answers are audited (`dialog.answered`).
+  - The message is page content: it is redacted, truncated and marked untrusted.
+- **Limits:** dialogs inside cross-origin frames are caught but weren't tested. If an action's page reaction continues
+  after its dialog is answered, the rest of that action runs after the agent has already had its result.
+
+**Approval card previews.**
+- When an action on an element needs approval, the card shows a crop of the page with the target outlined in red (and a
+  drag's drop target in blue).
+- The crop uses the viewport as it is. Nothing is scrolled or resized, so the page can't tell.
+- It is skipped (the card works without it) when the target is off screen, inside a frame, behind a dialog, or the
+  capture takes over 3 s.
+- The picture is kept in memory on the card only. It is not stored with the approval, not audited, and not sent to
+  agents (`JsonIgnore`; there is a unit test for this).
+- Checked visually in the real app: the outline sat exactly on the target button.
+
+**Reading tables.**
+- `GET /tabs/{id}/tables` (CLI `bridge tables`, MCP `tables`) returns HTML tables and ARIA grids as headers and rows of
+  text, with `rowCount` and `truncated`.
+- Layout tables (one row, no header) and hidden tables are skipped.
+- Cells read checkboxes as `[x]`/`[ ]` and selected options. They never read values of sensitive fields: the E2E test
+  checks that password values in a grid don't appear.
+- The output is redacted and marked untrusted.
+- Covers the top document and same-origin frames; cross-origin frames aren't read.
+
+Found and fixed while testing:
+- **Teaching recorded a filled field twice when the next step came more than 3 s later.** After the bridge commits a
+  value, the browser fires its own change event again when the field loses focus. The recorder only merged repeats
+  within 3 s, so a slow approval (or a person pausing) produced a duplicate step. The page agent now remembers values
+  the bridge committed and skips the browser's repeat of the same value. The operator's own edits are recorded as
+  before. This showed up because the card preview made the E2E run slightly slower.
+
+Verified by:
+- unit tests: dialog blocking, Low dismiss in Read Only, High for a delete question even in Trusted, Medium for leave
+  and prompt, answer bound to its dialog, no grant widening, validator and hash, preview attached but not serialised;
+- API tests: tables, 409 while a dialog is open, dialog shown in tabs;
+- three E2E steps on the real app: confirm dismiss and accept, alert, prompt with an answer, leave page (stay, then
+  leave), the operator bar, the card preview, and an HTML table plus an ARIA grid.
+
 ## Unsupported capabilities
 
 - Frames nested *inside* a cross-origin frame: listed as a limitation, not inspectable. Direct cross-origin child frames are supported (see below).
 - Closed shadow roots: not inspectable. Canvas-drawn UI, and content inside plugins or PDFs, are visible only in screenshots.
 - Automating sign-in, MFA, CAPTCHA or conditional access. By design, the operator signs in. Some identity providers
   reject embedded WebView2; this is reported and not worked around.
-- File upload dialogs and native OS dialogs (print, save-as, client certificates) aren't automatable by agents.
-- Drag-and-drop, hover-only menus driven by precise pointer paths, multi-touch.
+- Native OS dialogs (print, save-as, client certificates) aren't automatable by agents. File uploads are supported
+  through the governed `upload` action, which intercepts the file chooser so no dialog appears (see "Pointer actions").
+- Drag inside frames, drags that need pauses or hold gestures, and multi-touch. Ordinary drag-and-drop and hover menus
+  are supported (see "Pointer actions").
 - Browser extensions. Other browsers (Chrome, Firefox). Remote or headless operation. Multiple simultaneous operators.
 - Guaranteed read-only behaviour on arbitrary sites, and guaranteed prevention of server-side mutations (see docs/security.md).
 - Compatibility with every web application isn't claimed. Tested against the local fixture only. Azure Portal, Zoho,

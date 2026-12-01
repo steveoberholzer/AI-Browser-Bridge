@@ -48,6 +48,32 @@
                 <TextBlock Text="{Binding Header}" FontWeight="Bold" FontSize="13.5" />
                 <TextBlock Text="{Binding Context}" Style="{StaticResource Subtle}" Margin="0,2" />
                 <TextBlock Margin="0,4,0,0"><Run Text="Target: " FontWeight="SemiBold" /><Run Text="{Binding Target, Mode=OneWay}" /></TextBlock>
+                <Border Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}" Margin="0,6,0,2" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        HorizontalAlignment="Left" MaxHeight="240"
+                        ToolTip="What the agent will act on, outlined in red (the drop target in blue). Taken from the page when the agent asked.">
+                  <Viewbox StretchDirection="DownOnly" Stretch="Uniform">
+                    <Grid Width="{Binding PreviewWidth}" Height="{Binding PreviewHeight}">
+                      <Image Source="{Binding PreviewImage}" Stretch="Fill" AutomationProperties.AutomationId="ApprovalPreview" AutomationProperties.Name="Picture of the target" />
+                      <ItemsControl ItemsSource="{Binding PreviewBoxes}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><Canvas /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemContainerStyle>
+                          <Style TargetType="ContentPresenter">
+                            <Setter Property="Canvas.Left" Value="{Binding X}" />
+                            <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                          </Style>
+                        </ItemsControl.ItemContainerStyle>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Rectangle x:Name="Box" Width="{Binding Width}" Height="{Binding Height}" Stroke="#E0262B" StrokeThickness="3" Margin="-3" />
+                            <DataTemplate.Triggers>
+                              <DataTrigger Binding="{Binding Label}" Value="drop here"><Setter TargetName="Box" Property="Stroke" Value="#1E6FD9" /></DataTrigger>
+                            </DataTemplate.Triggers>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Grid>
+                  </Viewbox>
+                </Border>
                 <TextBlock Text="{Binding Values}" />
                 <TextBlock x:Name="Risk" Text="{Binding RiskText}" FontWeight="SemiBold" Margin="0,4,0,0" />
                 <TextBlock><Run Text="Impact: " FontWeight="SemiBold" /><Run Text="{Binding Impact, Mode=OneWay}" /></TextBlock>

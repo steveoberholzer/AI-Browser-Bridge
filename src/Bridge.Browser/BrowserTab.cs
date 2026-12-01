@@ -59,6 +59,36 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     internal void BumpGeneration() => Update(i => i with { DocumentGeneration = i.DocumentGeneration + 1 });
 
+    // ---- page dialogs (alert / confirm / prompt / leave page). The page is paused until one is answered.
+    private TaskCompletionSource _dialogOpened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Action<bool, string?>? _answerDialog;
+
+    public PageDialog? Dialog => _info.Dialog;
+
+    /// <summary>Completes when a dialog opens (already complete while one is open).</summary>
+    internal Task DialogOpened => _dialogOpened.Task;
+
+    internal void OpenDialog(PageDialog dialog, Action<bool, string?> answer)
+    {
+        _answerDialog = answer;
+        Update(i => i with { Dialog = dialog });
+        PropertyChanged?.Invoke(this, new(nameof(Dialog)));
+        _dialogOpened.TrySetResult();
+    }
+
+    /// <summary>Answers the open dialog if it is still the one with this id. UI thread only.</summary>
+    internal bool AnswerDialog(string dialogId, bool accept, string? text)
+    {
+        if (_info.Dialog?.Id != dialogId || _answerDialog is null) return false;
+        var answer = _answerDialog;
+        _answerDialog = null;
+        _dialogOpened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Update(i => i with { Dialog = null });
+        PropertyChanged?.Invoke(this, new(nameof(Dialog)));
+        answer(accept, text);
+        return true;
+    }
+
     internal Task<CoreWebView2NavigationCompletedEventArgs?> ExpectNavigation()
     {
         _navigation?.TrySetResult(null);

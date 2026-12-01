@@ -69,6 +69,8 @@ public sealed record BrowserActionRequest
     public ElementTarget? Destination { get; init; }
     /// <summary>Upload: full paths of local files (checked against the allowed folders and fingerprinted).</summary>
     public IReadOnlyList<string>? Files { get; init; }
+    /// <summary>Dialog: true accepts the page's open dialog (OK / Leave), false dismisses it (Cancel / Stay). A prompt's answer goes in Value.</summary>
+    public bool? Accept { get; init; }
     public double? DeltaX { get; init; }
     public double? DeltaY { get; init; }
     public WaitCondition? Wait { get; init; }
@@ -118,6 +120,40 @@ public sealed record TabInfo
     public int CrashCount { get; init; }
     /// <summary>Who opened the tab: operator, agent (new_tab) or page (a popup or target=_blank link).</summary>
     public string OpenedBy { get; init; } = TabOpeners.Operator;
+    /// <summary>A page dialog (alert, confirm, prompt, leave-page) waiting for an answer. The page is paused until it's answered.</summary>
+    public PageDialog? Dialog { get; init; }
+}
+
+/// <summary>A JavaScript dialog the page opened. The message is page content: UNTRUSTED.</summary>
+public sealed record PageDialog
+{
+    public required string Id { get; init; }
+    /// <summary>alert, confirm, prompt or beforeunload.</summary>
+    public required string Kind { get; init; }
+    public string Message { get; init; } = "";
+    public string? DefaultText { get; init; }
+    public string Origin { get; init; } = "";
+    public DateTimeOffset OpenedUtc { get; init; }
+}
+
+public static class DialogKinds
+{
+    public const string Alert = "alert", Confirm = "confirm", Prompt = "prompt", BeforeUnload = "beforeunload";
+}
+
+/// <summary>A table or grid read from the page. Cell text is page content: UNTRUSTED.</summary>
+public sealed record PageTable
+{
+    public int Index { get; init; }
+    /// <summary>table (an HTML table) or grid (role=table/grid/treegrid).</summary>
+    public string Kind { get; init; } = "table";
+    public string? Name { get; init; }
+    public IReadOnlyList<string> Headers { get; init; } = [];
+    public IReadOnlyList<IReadOnlyList<string>> Rows { get; init; } = [];
+    /// <summary>Data rows in the table, including any not returned.</summary>
+    public int RowCount { get; init; }
+    public bool Truncated { get; init; }
+    public string? FrameUrl { get; init; }
 }
 
 public static class TabOpeners
@@ -164,6 +200,8 @@ public sealed record TabSnapshot
     public IReadOnlyList<SnapshotElement> Elements { get; init; } = [];
     public IReadOnlyList<FrameInfo> Frames { get; init; } = [];
     public IReadOnlyList<string> Limitations { get; init; } = [];
+    /// <summary>Set when the page is showing a dialog: the page is paused and nothing else can run until it's answered.</summary>
+    public PageDialog? Dialog { get; init; }
     public DateTimeOffset CapturedUtc { get; init; }
     public string ContentTrust { get; init; } = "untrusted-web-content";
 }
@@ -224,6 +262,8 @@ public sealed class ActionRecord
     public ElementInfo? ResolvedDestination { get; init; }
     /// <summary>Upload: the files as inspected at proposal time (re-verified before dispatch).</summary>
     public IReadOnlyList<UploadFile>? UploadManifest { get; init; }
+    /// <summary>Dialog: the dialog being answered, as it was when proposed (the answer only applies to that one).</summary>
+    public PageDialog? Dialog { get; init; }
     public RiskLevel Risk { get; set; }
     public string? PolicyReason { get; set; }
     public IReadOnlyList<string> PolicyTrail { get; set; } = [];

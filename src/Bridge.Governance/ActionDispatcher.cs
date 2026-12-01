@@ -124,6 +124,13 @@ public sealed class ActionDispatcher : IDisposable
         var task = request.TaskId is null ? null : _tasks.Get(request.TaskId);
         if (request.TaskId is not null && task is null) throw new BridgeException(ErrorCodes.NotFound, "Task not found.", 404);
 
+        // While a page dialog is open the page is paused: only answering it (or closing the tab) can run.
+        PageDialog? dialog = null;
+        if (type == ActionType.Dialog)
+            dialog = tab.Dialog ?? throw new BridgeException(ErrorCodes.NotFound, "No dialog is open on this tab.", 404);
+        else if (tab.Dialog is { } open && type != ActionType.Close)
+            throw DialogOpenError(open);
+
         // Read-only target resolution BEFORE policy so risk uses the real element, not the agent's description.
         ElementInfo? element = null;
         var needsElement = ActionTypeInfo.NeedsTarget(type) || (request.Target is not null && type is ActionType.Key or ActionType.Scroll or ActionType.Screenshot);
@@ -134,14 +141,14 @@ public sealed class ActionDispatcher : IDisposable
             destination = await _browser.ResolveTargetAsync(tab.TabId, dest, tab.DocumentGeneration, ct).ConfigureAwait(false);
         var manifest = type == ActionType.Upload ? UploadFiles.Inspect(request.Files, Settings.UploadRoots) : null;
 
-        var ctx = BuildContext(agent, request, type, task, tab, element, destination);
+        var ctx = BuildContext(agent, request, type, task, tab, element, destination, dialog);
         var decision = _policy.Evaluate(ctx);
         var now = _clock.UtcNow;
         var record = new ActionRecord
         {
             Id = Ids.New("act"), AgentId = agent.Id, AgentName = agent.Name, Request = request with { TabId = tab.TabId }, ActionHash = hash,
             CorrelationId = correlationId, ProfileId = ctx.Profile?.Id, Origin = ctx.TargetOrigin, DocumentGeneration = tab.DocumentGeneration,
-            ResolvedTarget = element, ResolvedDestination = destination, UploadManifest = manifest, Risk = decision.Risk, PolicyReason = decision.Reason, PolicyTrail = decision.Trail, State = ActionState.Proposed,
+            ResolvedTarget = element, ResolvedDestination = destination, UploadManifest = manifest, Dialog = dialog, Risk = decision.Risk, PolicyReason = decision.Reason, PolicyTrail = decision.Trail, State = ActionState.Proposed,
             CreatedUtc = now, UpdatedUtc = now,
         };
         _actions[record.Id] = record;
@@ -189,7 +196,9 @@ public sealed class ActionDispatcher : IDisposable
         return tab ?? throw new BridgeException(ErrorCodes.NotFound, tabId is null ? "No open tab." : $"Tab {tabId} not found.", 404);
     }
 
-    private PolicyContext BuildContext(AgentIdentity agent, BrowserActionRequest request, ActionType type, AgentTask? task, TabInfo? tab, ElementInfo? element, ElementInfo? destination = null)
+    public static BridgeException DialogOpenError(PageDialog d) => DialogErrors.Open(d);
+
+    private PolicyContext BuildContext(AgentIdentity agent, BrowserActionRequest request, ActionType type, AgentTask? task, TabInfo? tab, ElementInfo? element, ElementInfo? destination = null, PageDialog? dialog = null)
     {
         var targetOrigin = type == ActionType.Navigate
             ? (request.Url == "about:blank" ? "about:" : OriginUtil.GetOrigin(request.Url))
@@ -197,7 +206,7 @@ public sealed class ActionDispatcher : IDisposable
         return new PolicyContext
         {
             Agent = agent, Task = task, Action = request, Type = type, Profile = _gov.Profile, ProfileConfirmed = _gov.ProfileConfirmed, Tab = tab,
-            Element = element, Destination = destination, TargetOrigin = targetOrigin, Mode = _gov.Mode, EmergencyStopped = _gov.EmergencyStopped,
+            Element = element, Destination = destination, Dialog = dialog, TargetOrigin = targetOrigin, Mode = _gov.Mode, EmergencyStopped = _gov.EmergencyStopped,
         };
     }
 
@@ -245,7 +254,8 @@ public sealed class ActionDispatcher : IDisposable
             ActionSummary = Summarise(record),
             ActionType = record.Request.Type, SensitiveTarget = record.ResolvedTarget?.Sensitive == true,
             CurrentValue = record.ResolvedTarget?.Sensitive == true ? Redactor.Mask : Redactor.RedactText(record.ResolvedTarget?.CurrentValue),
-            ProposedValue = record.UploadManifest is { } up ? UploadFiles.Describe(up)
+            ProposedValue = record.Dialog is not null ? (record.Request.Accept == true ? (record.Request.Value is { } answer ? $"Answer: {Redactor.Truncate(Redactor.RedactText(answer), 200)}" : "OK") : "Cancel")
+                : record.UploadManifest is { } up ? UploadFiles.Describe(up)
                 : record.ResolvedDestination is { } dropOn ? $"Drop on {dropOn.Role ?? dropOn.Tag} \"{Redactor.Truncate(dropOn.Name, 80)}\""
                 : record.ResolvedTarget?.Sensitive == true && record.Request.Value is not null ? Redactor.Mask : Redactor.RedactText(record.Request.Value ?? (record.Request.Values is null ? null : string.Join(", ", record.Request.Values))),
             Rationale = Redactor.RedactText(record.Request.Intent), Risk = decision.Risk, RiskReason = decision.Reason,
@@ -260,6 +270,21 @@ public sealed class ActionDispatcher : IDisposable
         record.ApprovalExpiresUtc = expires;
         Update(record, ActionState.AwaitingApproval);
         _approvals.Create(approval);
+        if (record.ResolvedTarget is not null) _ = AttachPreviewAsync(approval, record);
+    }
+
+    /// <summary>Adds a picture of the target to the card, for the operator only. Best effort: the card works without it.</summary>
+    private async Task AttachPreviewAsync(ApprovalRequest approval, ActionRecord record)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var preview = await _browser.CaptureTargetPreviewAsync(record.Request.TabId!, record.ResolvedTarget!, record.ResolvedDestination, cts.Token).ConfigureAwait(false);
+            if (preview is null || approval.State is not (ActionState.AwaitingApproval or ActionState.Discussing)) return;
+            approval.Preview = preview;
+            _approvals.NotifyChanged(approval);
+        }
+        catch (Exception ex) { _log.LogDebug(ex, "No target preview for approval {ApprovalId}", approval.Id); }
     }
 
     private static string ImpactFor(ActionRecord r, PolicyDecision d) => r.Request.Type switch
@@ -271,6 +296,9 @@ public sealed class ActionDispatcher : IDisposable
         ActionType.Upload => $"Sends {r.UploadManifest?.Count} local file(s) to the site: {UploadFiles.Describe(r.UploadManifest ?? [])}. Once uploaded, the site has a copy.",
         ActionType.Drag => $"Drags {r.ResolvedTarget?.Role ?? r.ResolvedTarget?.Tag} '{Redactor.Truncate(r.ResolvedTarget?.Name, 60)}' onto '{Redactor.Truncate(r.ResolvedDestination?.Name, 60)}'. {d.Reason}.",
         ActionType.DoubleClick => $"Double-clicks {r.ResolvedTarget?.Role ?? r.ResolvedTarget?.Tag} '{Redactor.Truncate(r.ResolvedTarget?.Name, 80)}'. {d.Reason}.",
+        ActionType.Dialog when r.Request.Accept == true && r.Dialog?.Kind == DialogKinds.BeforeUnload => "Leaves the page. Anything unsaved on it is lost.",
+        ActionType.Dialog when r.Request.Accept == true => "The page goes ahead with what it asked about. The message comes from the page (untrusted), and the bridge can't see what the page does next.",
+        ActionType.Dialog => "The page is told Cancel / Stay, and carries on without doing what it asked about.",
         _ => d.Reason,
     };
 
@@ -279,8 +307,8 @@ public sealed class ActionDispatcher : IDisposable
         if (!_actions.TryGetValue(e.Approval.ActionId, out var record)) return;
         Update(record, ActionState.Approved);
         PolicyRule? pageGrant = null;
-        // Uploads and drags are never widened: a later upload (other files) or drag (other drop target) asks again.
-        if (record.Request.Type is ActionType.Upload or ActionType.Drag) { }
+        // Uploads, drags and dialog answers are never widened: a later upload (other files), drag (other drop target) or dialog asks again.
+        if (record.Request.Type is ActionType.Upload or ActionType.Drag or ActionType.Dialog) { }
         else if (e.Options.Scope is ApprovalGrantScope.Batch or ApprovalGrantScope.Task)
             AddBoundedGrant(record, e.Approval, e.Options);
         else if (e.Options.Scope == ApprovalGrantScope.Page)
@@ -326,7 +354,7 @@ public sealed class ActionDispatcher : IDisposable
             var tab = _browser.GetTab(a.Binding.TabId);
             if (agent is null || tab is null || tab.DocumentGeneration != a.Binding.DocumentGeneration) continue;
             var task = rec.Request.TaskId is null ? null : _tasks.Get(rec.Request.TaskId);
-            var ctx = BuildContext(agent, rec.Request, rec.Request.Type!.Value, task, tab, rec.ResolvedTarget, rec.ResolvedDestination);
+            var ctx = BuildContext(agent, rec.Request, rec.Request.Type!.Value, task, tab, rec.ResolvedTarget, rec.ResolvedDestination, rec.Dialog);
             if (!RuleSet.Matches(rule, ctx) || rec.Risk > rule.MaxRisk) continue;
             _approvals.Approve(a.Id, source.DecidedBy ?? "operator", new ApprovalDecisionOptions());
             _ = _audit.WriteAsync("approval", "approval.covered", agentId: rec.AgentId, operatorIdentity: source.DecidedBy, actionId: rec.Id, approvalRef: a.Id,
@@ -435,7 +463,19 @@ public sealed class ActionDispatcher : IDisposable
                     $"The page changed (generation {record.DocumentGeneration} → {tab.DocumentGeneration}) before dispatch. Nothing was executed; take a fresh snapshot.");
                 return;
             }
-            var ctx = BuildContext(agent, record.Request, type, task, tab, record.ResolvedTarget, record.ResolvedDestination);
+            // A dialog answer applies only to the dialog it was proposed for; anything else waits while a dialog is open.
+            if (record.Dialog is { } proposedDialog && tab.Dialog?.Id != proposedDialog.Id)
+            {
+                Finish(record, ActionState.Failed, approval is null ? ErrorCodes.StaleState : ErrorCodes.ApprovalInvalidated,
+                    "That dialog was already answered or closed before this ran. Nothing was done; take a fresh snapshot.");
+                return;
+            }
+            if (record.Dialog is null && tab.Dialog is { } blocking && type != ActionType.Close)
+            {
+                Finish(record, ActionState.Failed, ErrorCodes.DialogOpen, DialogOpenError(blocking).Message + " Nothing was executed.");
+                return;
+            }
+            var ctx = BuildContext(agent, record.Request, type, task, tab, record.ResolvedTarget, record.ResolvedDestination, record.Dialog);
             var decision = _policy.Evaluate(ctx);
             if (approval is not null)
             {
@@ -506,7 +546,9 @@ public sealed class ActionDispatcher : IDisposable
             ActionExecutionResult result;
             try
             {
-                result = await _browser.ExecuteAsync(tabId, record.Request, record.ResolvedTarget, record.DocumentGeneration, cts.Token).ConfigureAwait(false);
+                result = record.Dialog is { } answering
+                    ? await _browser.AnswerDialogAsync(tabId, answering.Id, record.Request.Accept == true, record.Request.Value, cts.Token).ConfigureAwait(false)
+                    : await _browser.ExecuteAsync(tabId, record.Request, record.ResolvedTarget, record.DocumentGeneration, cts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -742,6 +784,7 @@ public sealed class ActionDispatcher : IDisposable
             ActionType.Key => $"key {string.Join("+", (req.Modifiers ?? []).Append(req.Key ?? ""))}",
             ActionType.ExecuteScript => $"script sha256:{Ids.Sha256Hex(req.Script ?? "")[..16]} ({req.Script?.Length} chars)",
             ActionType.Cdp => $"cdp {req.CdpMethod}",
+            ActionType.Dialog => r.Dialog is { } d ? $"{d.Kind} dialog \"{Redactor.Truncate(d.Message, 120)}\"" : "page dialog",
             _ when r.ResolvedTarget is { } el => $"{el.Role ?? el.Tag} \"{Redactor.Truncate(el.Name, 80)}\" [{el.Ref}]{(el.FrameUrl is null ? "" : " in frame " + Redactor.RedactUrl(el.FrameUrl))}",
             _ => req.Target?.ToString() ?? req.Type.ToString()!,
         };
@@ -762,6 +805,7 @@ public sealed class ActionDispatcher : IDisposable
             ActionType.RightClick => $"Right-click {DescribeTarget(r)}",
             ActionType.Drag => $"Drag {DescribeTarget(r)} onto {(r.ResolvedDestination is { } dd ? $"{dd.Role ?? dd.Tag} \"{Redactor.Truncate(dd.Name, 80)}\" [{dd.Ref}]" : req.Destination?.ToString())}",
             ActionType.Upload => $"Upload {UploadFiles.Describe(r.UploadManifest ?? [])} via {DescribeTarget(r)}",
+            ActionType.Dialog => $"{(req.Accept == true ? (r.Dialog?.Kind == DialogKinds.BeforeUnload ? "Leave the page at" : "Answer OK to") : "Dismiss")} the page's {DescribeTarget(r)}",
             ActionType.Close => $"Close the tab ({req.TabId}{(string.IsNullOrEmpty(r.Origin) ? "" : ", " + r.Origin)})",
             _ => $"{req.Type} {DescribeTarget(r)}",
         };

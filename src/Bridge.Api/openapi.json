@@ -74,7 +74,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "Stable machine code, e.g. UNAUTHORIZED, STALE_STATE, STALE_ELEMENT, ELEMENT_NOT_FOUND, AMBIGUOUS_TARGET, IDEMPOTENCY_CONFLICT, EMERGENCY_STOP, PRIVILEGED_CAPABILITY, APPROVAL_DENIED, APPROVAL_INVALIDATED, APPROVAL_EXPIRED, AUDIT_UNAVAILABLE, OUTCOME_UNKNOWN, PROFILE_NOT_CONFIRMED, TASK_REQUIRED, OUT_OF_SCOPE, MODE_DENIED, POLICY_DENIED, INVALID_HOST, INVALID_ORIGIN, PAYLOAD_TOO_LARGE, MALFORMED_JSON, RATE_LIMITED, TIMEOUT, NAVIGATION_FAILED."
+            "description": "Stable machine code, e.g. UNAUTHORIZED, STALE_STATE, STALE_ELEMENT, ELEMENT_NOT_FOUND, AMBIGUOUS_TARGET, IDEMPOTENCY_CONFLICT, EMERGENCY_STOP, PRIVILEGED_CAPABILITY, APPROVAL_DENIED, APPROVAL_INVALIDATED, APPROVAL_EXPIRED, AUDIT_UNAVAILABLE, OUTCOME_UNKNOWN, PROFILE_NOT_CONFIRMED, TASK_REQUIRED, OUT_OF_SCOPE, MODE_DENIED, POLICY_DENIED, INVALID_HOST, INVALID_ORIGIN, PAYLOAD_TOO_LARGE, MALFORMED_JSON, RATE_LIMITED, TIMEOUT, NAVIGATION_FAILED, DIALOG_OPEN (the page is showing a dialog; answer it with the dialog action first)."
           },
           "message": {
             "type": "string"
@@ -110,7 +110,8 @@
           "doubleClick",
           "rightClick",
           "drag",
-          "upload"
+          "upload",
+          "dialog"
         ]
       },
       "ElementTarget": {
@@ -267,6 +268,10 @@
           },
           "timeoutMs": {
             "type": "integer"
+          },
+          "accept": {
+            "type": "boolean",
+            "description": "dialog only: true accepts the page's open dialog (OK / Leave), false dismisses it (Cancel / Stay). A prompt's answer goes in value (with accept=true)."
           }
         }
       },
@@ -2079,6 +2084,69 @@
             "schema": {
               "type": "string"
             }
+          }
+        ]
+      }
+    },
+    "/tabs/{id}/tables": {
+      "get": {
+        "summary": "Tables and grids on the page as headers and rows of text (redacted, untrusted). Values of sensitive fields are never read.",
+        "tags": [
+          "browser"
+        ],
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          },
+          "409": {
+            "description": "DIALOG_OPEN: the page is paused by a dialog"
+          }
+        },
+        "x-required-scope": "browser:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "maxRows",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 100
+            }
+          },
+          {
+            "name": "index",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Only the table with this index."
           }
         ]
       }

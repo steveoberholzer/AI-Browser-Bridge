@@ -123,6 +123,7 @@ public static class SessionReport
             ActionType.RightClick => $"Right-click {target}",
             ActionType.Drag => $"Drag {target} onto \"{a.ResolvedDestination?.Name ?? a.Request.Destination?.ToString()}\"",
             ActionType.Upload => $"Upload {string.Join(", ", (a.UploadManifest ?? []).Select(f => f.Name))} via {target}",
+            ActionType.Dialog => $"{(r.Accept == true ? "Answer OK to" : "Dismiss")} the page's {a.Dialog?.Kind ?? "dialog"} \"{Redactor.Truncate(a.Dialog?.Message, 120)}\"",
             ActionType.Screenshot => "Take a screenshot",
             ActionType.Inspect => $"Inspect {target}",
             ActionType.Scroll => "Scroll",

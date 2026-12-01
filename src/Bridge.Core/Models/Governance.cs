@@ -129,6 +129,8 @@ public sealed class ApprovalRequest
     public string? DecidedBy { get; set; }
     public string? DenialReason { get; set; }
     public string? DiscussionThreadId { get; set; }
+    /// <summary>Picture of the target for the operator. Kept in memory only, never stored or sent to agents.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Bridge.Core.Contracts.TargetPreview? Preview { get; set; }
 }
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<ApprovalGrantScope>))]

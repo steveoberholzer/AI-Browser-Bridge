@@ -106,7 +106,7 @@ public class ApiSecurityTests : IAsyncLifetime
     public async Task Every_non_public_endpoint_rejects_unauthenticated_requests()
     {
         string[] gets = ["/api/v1/status", "/api/v1/tabs", "/api/v1/tabs/tab-1/snapshot", "/api/v1/tabs/tab-1/html", "/api/v1/tabs/tab-1/screenshot",
-            "/api/v1/tabs/tab-1/network", "/api/v1/tabs/tab-1/console", "/api/v1/actions/x", "/api/v1/operator/questions/x", "/api/v1/events",
+            "/api/v1/tabs/tab-1/network", "/api/v1/tabs/tab-1/console", "/api/v1/tabs/tab-1/tables", "/api/v1/actions/x", "/api/v1/operator/questions/x", "/api/v1/events",
             "/api/v1/recordings", "/api/v1/recordings/x", "/api/v1/knowledge/search?q=a", "/api/v1/knowledge/x", "/api/v1/operator/messages"];
         foreach (var g in gets) Assert.Equal(HttpStatusCode.Unauthorized, (await _f.Anonymous.Send(HttpMethod.Get, g)).Status);
         string[] posts = ["/api/v1/actions", "/api/v1/tabs", "/api/v1/tasks", "/api/v1/tasks/x/complete", "/api/v1/actions/x/cancel", "/api/v1/operator/questions",
@@ -295,6 +295,42 @@ public class ApiBehaviourTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, s2);
         Assert.Equal("completed", b2.Str("status"));
         Assert.Single(_f.T.Browser.Executed);
+    }
+
+    [Fact]
+    public async Task Tables_are_read_as_untrusted_rows()
+    {
+        var (s, b) = await _f.Agent.Send(HttpMethod.Get, "/api/v1/tabs/tab-1/tables?maxRows=2");
+        Assert.Equal(HttpStatusCode.OK, s);
+        Assert.Equal("untrusted-web-content", b.Str("result", "contentTrust"));
+        var t = b.GetProperty("result").GetProperty("tables")[0];
+        Assert.Equal("Invoices", t.Str("name"));
+        Assert.Equal(2, t.GetProperty("rows").GetArrayLength());
+        Assert.Equal(3, t.GetProperty("rowCount").GetInt32());
+        Assert.True(t.GetProperty("truncated").GetBoolean());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _f.Anonymous.Send(HttpMethod.Get, "/api/v1/tabs/tab-1/tables")).Status);
+    }
+
+    [Fact]
+    public async Task An_open_page_dialog_blocks_other_actions_with_409_and_is_shown_in_tabs()
+    {
+        var d = _f.T.Browser.OpenDialog("tab-1", DialogKinds.Confirm, "Delete the draft permanently?");
+        try
+        {
+            var (s, b) = await _f.Agent.Send(HttpMethod.Post, "/api/v1/actions", new { taskId = _taskId, tabId = "tab-1", type = "click", target = new { name = "Save" } });
+            Assert.Equal(HttpStatusCode.Conflict, s);
+            Assert.Equal(ErrorCodes.DialogOpen, b.Str("error", "code"));
+            var (_, tabs) = await _f.Agent.Send(HttpMethod.Get, "/api/v1/tabs");
+            Assert.Contains("Delete the draft permanently?", tabs.ToString());
+            Assert.Equal(HttpStatusCode.Conflict, (await _f.Agent.Send(HttpMethod.Get, "/api/v1/tabs/tab-1/tables")).Status);
+
+            // Dismissing is low risk: it runs without asking.
+            var (s2, b2) = await _f.Agent.Send(HttpMethod.Post, "/api/v1/actions", new { taskId = _taskId, tabId = "tab-1", type = "dialog", accept = false });
+            Assert.Equal(HttpStatusCode.OK, s2);
+            Assert.Equal("completed", b2.Str("status"));
+            Assert.Contains(_f.T.Browser.DialogAnswers, a => a.DialogId == d.Id && !a.Accept);
+        }
+        finally { _f.T.Browser.Tab("tab-1").Dialog = null; }
     }
 
     [Fact]

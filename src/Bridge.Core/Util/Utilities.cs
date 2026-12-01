@@ -202,7 +202,7 @@ public static class ActionHasher
             r.TaskId, r.TabId, Type = r.Type?.ToString(), Target = r.Target?.ToString(), r.Url, r.Value,
             Values = r.Values is null ? null : string.Join("\u001f", r.Values), r.Key,
             Modifiers = r.Modifiers is null ? null : string.Join(",", r.Modifiers), r.DeltaX, r.DeltaY,
-            Destination = r.Destination?.ToString(), Files = r.Files is null ? null : string.Join("\u001f", r.Files),
+            Destination = r.Destination?.ToString(), Files = r.Files is null ? null : string.Join("\u001f", r.Files), r.Accept,
             Wait = r.Wait is null ? null : JsonSerializer.Serialize(r.Wait, BridgeJson.Options),
             r.Script, r.CdpMethod, CdpParams = r.CdpParams?.GetRawText(), r.ExpectedDocumentGeneration
         };
