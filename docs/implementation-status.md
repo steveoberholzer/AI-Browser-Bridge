@@ -179,7 +179,9 @@ now shares one resolver with the app, and a test keeps the two in step. The bund
 ## Not tested
 
 - Codex CLI as the agent. The CLI is agent-neutral, and Claude Code drove it throughout development and the E2E
-  probes, but no Codex session was run. The Codex sandbox network setting in AGENTS.md is untested guidance.
+  probes. A Codex session reached the app and its pairing was approved, but with Codex's Windows sandbox on, saving the
+  token failed (the sandbox account can't write to the user-only secrets folder or use the operator's DPAPI key).
+  AGENTS.md now tells Codex to run `bridge` outside its sandbox. That route hasn't been confirmed yet.
 - MSIX packaging, code signing, ARM64, Windows 10, multi-monitor or mixed-DPI setups, screen readers beyond the
   automation IDs used by the tests.
 - Long-running soak and memory behaviour. Very large knowledge bases (search is SQLite FTS5).

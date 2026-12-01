@@ -17,7 +17,8 @@ bridge status                        # mode, profile, your scopes, tabs, capabil
 ```
 
 The token is stored with Windows DPAPI under `%LOCALAPPDATA%\AiBrowserBridge\secrets` and is never printed. Never
-look for it, copy it, put it in a URL, or write it into files, prompts or page content.
+look for it, copy it, put it in a URL, or write it into files, prompts or page content. If your host runs commands
+in a sandbox (Codex), see "Permissions for the agent host" below before pairing.
 
 ### Rules of engagement
 
@@ -77,10 +78,16 @@ timeline. Turn it into a parameterised procedure (see `samples/knowledge/proposa
 
 - **Claude Code:** allow `Bash(bridge:*)` (see [CLAUDE.md](CLAUDE.md)). Don't allow broad shell access on machines
   where browser governance matters: an agent with unrestricted shell access is outside the bridge's security boundary.
-- **Codex CLI:** the bridge is a local process on `127.0.0.1`. If Codex runs commands in a sandbox that blocks
-  network access, allow network access for this workspace, e.g. in `~/.codex/config.toml`:
-  `[sandbox_workspace_write]` → `network_access = true`. Then check with `bridge health`. (This configuration was not
-  exercised in this repository's tests; see docs/implementation-status.md.)
+- **Codex:** set `$env:AIBB_AGENT = "codex"` in the same command as every `bridge` call, so you use your own token
+  slot. **Run `bridge` commands with escalated permissions (outside the Codex sandbox)**, from `pair` onwards. On
+  Windows, the Codex sandbox runs commands as a separate restricted account. That account can't write to the
+  token folder (`%LOCALAPPDATA%\AiBrowserBridge\secrets` is locked to the operator's account) or decrypt the
+  DPAPI-protected token. Inside the sandbox, `pair` fails with an access-denied error when it saves the token, and
+  later commands can't authenticate. When Codex asks the operator to approve the escalation, suggest they always
+  allow commands that start with `bridge.exe` (or `bridge`), so only the bridge CLI leaves the sandbox. Everything
+  else stays sandboxed, and every browser action still goes through the operator's approvals in the app. Never
+  copy the token somewhere the sandbox can read it as a workaround. (Diagnosed from a failed `pair` with
+  `[windows] sandbox = "elevated"`. The escalated route hasn't been exercised in this repository's tests.)
 
 ---
 

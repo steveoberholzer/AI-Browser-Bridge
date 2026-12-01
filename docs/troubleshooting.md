@@ -22,7 +22,7 @@
 | "AI Browser Bridge is already running" | The app is single-instance per user and data folder. Close the other window or end `AiBrowserBridge.exe`. A different `AIBB_DATA_DIR` can run side by side but needs a free port. |
 | Port 9876 in use | The app tries the next 10 ports and publishes the chosen one in the discovery file, which the CLI reads automatically. |
 | Org restrictions don't apply | The file must be at `%LOCALAPPDATA%\AiBrowserBridge\settings\org-restrictions.json`. An invalid file applies strict fallback restrictions; check the log. |
-| Codex can't reach the bridge | Its sandbox may block network access. Allow network access for the workspace (AGENTS.md), then try `bridge health`. |
+| Codex: `pair` fails saving the token (access denied under `%LOCALAPPDATA%\AiBrowserBridge\secrets`), or later commands are unauthorised | Codex's sandbox runs commands as a separate account that can't use the operator's token. Run `bridge` commands with escalated permissions (outside the sandbox) and always allow only `bridge.exe`. See AGENTS.md, "Permissions for the agent host". |
 | `powershell -File script.ps1` is blocked | Use `powershell -ExecutionPolicy Bypass -File ...` (this affects only that process). |
 | Logs | `%LOCALAPPDATA%\AiBrowserBridge\logs` (redacted, kept 14 days). The audit is in the app: Diagnostics > Audit (verify, export). |
 | Start from a clean state for testing | `scripts\run.ps1 -Isolated`, or set `AIBB_DATA_DIR` to an empty folder for both the app and the CLI. |
