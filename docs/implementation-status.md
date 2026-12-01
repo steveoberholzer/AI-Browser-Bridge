@@ -175,9 +175,11 @@ audit and emergency stop are unchanged. It uses the same token slot and DPAPI st
 `pendingApproval` with a hint to call `action_status`. That's below Codex's 60-second default tool timeout. Setup:
 [docs/mcp.md](mcp.md).
 
-Verified by 5 integration tests (real pipes, real API host) and E2E step 7b (the real exe against the real app). Not
-verified: live Claude Code and Codex sessions. In particular, "Codex starts MCP servers outside its command sandbox,
-so it can read the token" is expected from how Codex works, but hasn't been confirmed here.
+Verified by 5 integration tests (real pipes, real API host) and E2E step 7b (the real exe against the real app).
+**Live Codex session (2026-12-01, codex-cli 0.172.0, Windows sandbox `elevated`): confirmed by the operator.** Codex
+used the bridge through the MCP server, with no sandbox token error. With `default_tools_approval_mode = "approve"`
+on the server, Codex no longer asked before each bridge tool. Not verified: a live Claude Code session using the MCP
+server (Claude Code has used the CLI throughout).
 
 ## Approve similar: all form fields on this page
 
@@ -228,11 +230,9 @@ now shares one resolver with the app, and a test keeps the two in step. The bund
 
 ## Not tested
 
-- Codex CLI as the agent. The CLI is agent-neutral, and Claude Code drove it throughout development and the E2E
-  probes. A Codex session reached the app and its pairing was approved, but with Codex's Windows sandbox on, saving the
-  token failed (the sandbox account can't write to the user-only secrets folder or use the operator's DPAPI key).
-  AGENTS.md now recommends the MCP server for Codex (started by Codex outside its command sandbox), with running
-  `bridge` outside the sandbox as the fallback. Neither route has been confirmed with a live Codex session yet.
+- Codex through the **CLI** with the Windows sandbox on. Saving the token failed (the sandbox account can't write to
+  the user-only secrets folder or use the operator's DPAPI key). The fallback of running `bridge` outside the sandbox
+  hasn't been tried. The MCP route works and is the recommended one (see "MCP server" above).
 - MSIX packaging, code signing, ARM64, Windows 10, multi-monitor or mixed-DPI setups, screen readers beyond the
   automation IDs used by the tests.
 - Long-running soak and memory behaviour. Very large knowledge bases (search is SQLite FTS5).

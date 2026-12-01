@@ -42,8 +42,8 @@ line out if you want Codex to ask as well. `codex mcp get browser_bridge` shows 
 
 Codex starts MCP servers itself rather than inside the sandbox it uses for shell commands, so `bridge mcp` runs as you.
 It can read the DPAPI token and the data folder, which shell commands in the sandbox can't (see
-[troubleshooting](troubleshooting.md)). This is the recommended way to use the bridge from Codex. It hasn't been
-confirmed with a live Codex session yet.
+[troubleshooting](troubleshooting.md)). This is the recommended way to use the bridge from Codex. It has been confirmed
+in a live Codex session (codex-cli 0.172.0, Windows sandbox `elevated`).
 
 **Portable edition**: the MCP server finds the data folder the same way the CLI does (the portable marker next to
 `bridge.exe`), so point the config at the portable `bridge.exe`.
@@ -91,4 +91,7 @@ protocol messages.
   status, and a fill that waits until the operator clicks Yes in the app and then lands in the page. It also checks
   that stdout is clean JSON (no BOM).
 
-Not yet tested with live Claude Code or Codex sessions.
+- **Live Codex session:** confirmed working by the operator. Codex used the bridge through `bridge mcp`, with no
+  sandbox token error. With `default_tools_approval_mode = "approve"`, there were no per-tool Codex prompts.
+
+Not yet tested with a live Claude Code session using MCP (Claude Code has used the CLI).
