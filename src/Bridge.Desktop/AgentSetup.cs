@@ -51,6 +51,8 @@ public static class AgentSetup
         args = ["mcp"]
         env = {"{"} AIBB_AGENT = "{slot}" {"}"}
         tool_timeout_sec = 120
+        # Codex doesn't ask before each bridge tool; this app still asks you before risky browser actions.
+        default_tools_approval_mode = "approve"
         """;
 
     public static string CliPairCommand(string bridgeExe, string slot, string name) =>

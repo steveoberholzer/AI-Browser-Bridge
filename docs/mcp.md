@@ -31,7 +31,14 @@ command = 'C:\path\to\bridge.exe'
 args = ["mcp"]
 env = { AIBB_AGENT = "codex" }
 tool_timeout_sec = 120
+default_tools_approval_mode = "approve"
 ```
+
+**About `default_tools_approval_mode`:** without it, Codex asks before each bridge tool, even in Full Access mode.
+"Always allow" only saves a rule for that one tool (`[mcp_servers.browser_bridge.tools.<tool>] approval_mode`).
+Setting it once for the server removes those prompts. That's safe here because Codex's prompt isn't the safety
+check: this app still applies policy and shows its own approval card for every risky browser action. Leave the
+line out if you want Codex to ask as well. `codex mcp get browser_bridge` shows the effective setting.
 
 Codex starts MCP servers itself rather than inside the sandbox it uses for shell commands, so `bridge mcp` runs as you.
 It can read the DPAPI token and the data folder, which shell commands in the sandbox can't (see

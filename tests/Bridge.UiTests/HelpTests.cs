@@ -44,6 +44,7 @@ public class AgentSetupTests : IDisposable
         Assert.Contains(@"command = 'C:\Program Files\AI Browser Bridge\bridge.exe'", toml);
         Assert.Contains("args = [\"mcp\"]", toml);
         Assert.Contains("env = { AIBB_AGENT = \"codex\" }", toml);
+        Assert.Contains("default_tools_approval_mode = \"approve\"", toml);
         Assert.StartsWith("[mcp_servers.browser_bridge]", toml);
         Assert.Equal("\"C:\\\\it's\\\\bridge.exe\"", AgentSetup.TomlString(@"C:\it's\bridge.exe"));
     }
