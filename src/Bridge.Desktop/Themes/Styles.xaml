@@ -11,6 +11,7 @@
 
   <BooleanToVisibilityConverter x:Key="BoolToVis" />
   <local:ZeroToVisibilityConverter x:Key="ZeroToVis" />
+  <local:LocalTimeConverter x:Key="LocalTime" />
   <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
   <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI</FontFamily>
 

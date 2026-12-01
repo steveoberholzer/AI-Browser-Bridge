@@ -38,11 +38,15 @@ public sealed partial class ActivityViewModel : ObservableObject
     private readonly BridgeRuntime _rt;
     private readonly string _operator;
     private readonly Dictionary<string, ActivityItem> _index = [];
+    private readonly SessionReports? _reports;
+    private readonly IUiDispatcher _ui;
 
-    public ActivityViewModel(BridgeRuntime rt, IUiDispatcher ui, string operatorIdentity)
+    public ActivityViewModel(BridgeRuntime rt, IUiDispatcher ui, string operatorIdentity, SessionReports? reports = null)
     {
         _rt = rt;
+        _ui = ui;
         _operator = operatorIdentity;
+        _reports = reports;
         rt.Dispatcher.ActionChanged += (_, r) => ui.Post(() => OnAction(r));
         rt.Tasks.Changed += (_, _) => ui.Post(RefreshTasks);
         RefreshTasks();
@@ -50,6 +54,10 @@ public sealed partial class ActivityViewModel : ObservableObject
 
     public ObservableCollection<ActivityItem> Items { get; } = [];
     public ObservableCollection<AgentTask> Tasks { get; } = [];
+    /// <summary>Finished tasks, newest first (for session reports).</summary>
+    public ObservableCollection<AgentTask> RecentTasks { get; } = [];
+    public bool ReportsAvailable => _reports is not null;
+    [ObservableProperty] private string? _reportStatus;
 
     private void OnAction(ActionRecord r)
     {
@@ -64,6 +72,23 @@ public sealed partial class ActivityViewModel : ObservableObject
     {
         Tasks.Clear();
         foreach (var t in _rt.Tasks.Active) Tasks.Add(t);
+        if (_reports is null) return;
+        RecentTasks.Clear();
+        try { foreach (var t in _reports.Recent(25).Where(t => t.State != TaskState.Active).Take(10)) RecentTasks.Add(t); }
+        catch (Exception ex) { ReportStatus = "Couldn't list recent tasks: " + ex.Message; }
+    }
+
+    [RelayCommand]
+    private async Task OpenReport(AgentTask? t)
+    {
+        if (t is null || _reports is null) return;
+        ReportStatus = "Making the report…";
+        try
+        {
+            var path = await _reports.OpenAsync(t.Id);
+            _ui.Post(() => ReportStatus = path is null ? "That task wasn't found." : $"Report saved to {path}");
+        }
+        catch (Exception ex) { _ui.Post(() => ReportStatus = "Report failed: " + ex.Message); }
     }
 
     [RelayCommand] private void MarkTookEffect(ActivityItem? i) { if (i is not null) { _rt.Dispatcher.OperatorVerifyOutcome(i.Id, true, _operator); i.Refresh(); } }

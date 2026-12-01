@@ -65,7 +65,7 @@ action runs if it can't be audited) · `OUTCOME_UNKNOWN` · `INVALID_HOST` · `I
 | `POST /pairing/requests` | none | `{agentName, scopes?, pollSecretHash}` → `{id, code}`. The operator compares the code. |
 | `GET /pairing/requests/{id}` | `X-Pairing-Secret` header | Pending, rejected, expired, or approved with the token (returned once). Pairings expire after 5 minutes; at most 5 can be pending. |
 | `GET /status` | any | Bridge version, your agent and scopes, mode, effective mode, lease, emergency stop, profile and confirmation, your tasks, pending approvals, tabs, capabilities, guidance |
-| `GET /tabs` · `POST /tabs` | read · act | List tabs (tabs outside the profile's origins are masked) · open a tab (governed like a navigation) |
+| `GET /tabs` · `POST /tabs` | read · act | List tabs (tabs outside the profile's origins are masked; `openedBy` is `operator`, `agent` or `page`) · open a tab (governed like a navigation). Close a tab with the `close` action. |
 | `GET /tabs/{id}/snapshot?maxText=` | read | Text and interactive elements with generation-bound refs, frames, limitations |
 | `GET /tabs/{id}/html` | read | Sanitised DOM (no scripts, styles, handlers, hidden inputs or sensitive values) |
 | `GET /tabs/{id}/screenshot?x&y&width&height` | read | PNG with an `X-Document-Generation` header |
@@ -100,6 +100,7 @@ action runs if it can't be audited) · `OUTCOME_UNKNOWN` · `INVALID_HOST` · `I
 |---|---|---|
 | `navigate` | `url` | Low (same or allowed origin); Medium (other origin when the profile lists none); **High** if the URL looks like an action (`delete`, `remove`, `logout`, `approve`, `action=`, `/do/`, …); Prohibited for non-http(s) schemes |
 | `back`, `forward`, `reload` | | Low |
+| `close` | (the tab is `tabId`, required in practice: the CLI and MCP refuse to guess) | Low when an agent or the page opened the tab (`openedBy` is `agent` or `page`); Medium when the operator opened it (approval in Supervised, denied in Read Only). The last open tab is never closed (`INVALID_REQUEST`). |
 | `click` | `target` | High: destructive names (delete, remove, purge, reset, disable, archive, …) and high-impact names (deploy, publish, grant, pay, approve, send, submit, restart, …), and links whose URL looks like an action. Medium: mutating names (save, create, update, apply, …), submit buttons, toggles, cross-origin links. Low: ordinary same-origin links and navigational controls. **Unknown**: unrecognised controls, `javascript:` links, coordinate clicks. |
 | `fill` | `target`, `value` | Medium; High for password/secret fields (the value is never stored) |
 | `select` | `target`, `values` | Medium |

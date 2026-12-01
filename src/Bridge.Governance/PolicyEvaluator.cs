@@ -109,7 +109,7 @@ public sealed class PolicyEvaluator(RuleSet rules, LeaseService leases) : IPolic
         {
             case OperatingMode.ReadOnly:
                 if (risk == RiskLevel.Safe) return AllowByMode();
-                if (risk == RiskLevel.Low && ActionTypeInfo.IsNavigation(ctx.Type)) return AllowByMode();
+                if (risk == RiskLevel.Low && (ActionTypeInfo.IsNavigation(ctx.Type) || ctx.Type == ActionType.Close)) return AllowByMode();
                 return Deny(ErrorCodes.ModeDenied, $"Read Only mode permits observation and safe navigation only ({riskReason}).", risk);
             case OperatingMode.Trusted:
                 if (risk <= RiskLevel.Low) return AllowByMode();
@@ -197,6 +197,10 @@ public static partial class RiskClassifier
                 return (RiskLevel.Low, "history navigation");
             case ActionType.Reload:
                 return (RiskLevel.Low, "reload (may re-run page logic)");
+            case ActionType.Close:
+                return ctx.Tab?.OpenedBy is TabOpeners.Agent or TabOpeners.Page
+                    ? (RiskLevel.Low, $"closing a tab opened by {(ctx.Tab.OpenedBy == TabOpeners.Agent ? "an agent" : "the page")} (anything unsaved in it is lost)")
+                    : (RiskLevel.Medium, "closing a tab the operator opened (anything unsaved in it is lost)");
             case ActionType.Fill:
                 if (el?.Sensitive == true) return (RiskLevel.High, "credential/secret field");
                 return (RiskLevel.Medium, "typing changes form state and may trigger autosave");

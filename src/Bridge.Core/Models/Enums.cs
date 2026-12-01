@@ -15,7 +15,7 @@ public enum RiskLevel { Safe = 0, Low = 1, Medium = 2, High = 3, Critical = 4, U
 [JsonConverter(typeof(JsonStringEnumConverter<ActionType>))]
 public enum ActionType
 {
-    Navigate, Back, Forward, Reload, Click, Fill, Select, Key, Scroll, Wait, Screenshot, Inspect, ExecuteScript, Cdp
+    Navigate, Back, Forward, Reload, Click, Fill, Select, Key, Scroll, Wait, Screenshot, Inspect, ExecuteScript, Cdp, Close
 }
 
 /// <summary>Combined action / approval lifecycle (spec §7 approval lifecycle).</summary>

@@ -104,7 +104,8 @@
           "screenshot",
           "inspect",
           "executeScript",
-          "cdp"
+          "cdp",
+          "close"
         ]
       },
       "ElementTarget": {
@@ -345,6 +346,15 @@
           },
           "lastNavigationError": {
             "type": "string"
+          },
+          "openedBy": {
+            "type": "string",
+            "enum": [
+              "operator",
+              "agent",
+              "page"
+            ],
+            "description": "Who opened the tab. Closing a tab an agent or the page opened is low risk; closing the operator's own tab needs approval."
           }
         }
       },

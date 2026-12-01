@@ -25,7 +25,7 @@ public static partial class ActionValidator
         var allowed = t switch
         {
             ActionType.Navigate => new[] { "url" },
-            ActionType.Back or ActionType.Forward or ActionType.Reload => [],
+            ActionType.Back or ActionType.Forward or ActionType.Reload or ActionType.Close => [],
             ActionType.Click => ["target", "modifiers"],
             ActionType.Fill => ["target", "value"],
             ActionType.Select => ["target", "value", "values"],

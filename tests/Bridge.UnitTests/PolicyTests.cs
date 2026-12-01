@@ -34,6 +34,24 @@ public class PolicyTests : IDisposable
     private static ElementInfo Button(string name) => new() { Ref = "g1:e1", Tag = "button", Role = "button", Name = name };
 
     [Fact]
+    public void Closing_a_tab_is_low_risk_only_when_an_agent_or_the_page_opened_it()
+    {
+        var operatorTab = Ctx(ActionType.Close);
+        var d = _t.Runtime.Policy.Evaluate(operatorTab);
+        Assert.Equal(RiskLevel.Medium, d.Risk);
+        Assert.Equal(PolicyEffect.RequireApproval, d.Effect);
+
+        foreach (var opener in new[] { TabOpeners.Agent, TabOpeners.Page })
+        {
+            var agentTab = operatorTab with { Tab = operatorTab.Tab! with { OpenedBy = opener } };
+            Assert.Equal(PolicyEffect.Allow, _t.Runtime.Policy.Evaluate(agentTab).Effect);
+            Assert.Equal(PolicyEffect.Allow, _t.Runtime.Policy.Evaluate(agentTab with { Mode = OperatingMode.ReadOnly }).Effect);
+        }
+        Assert.Equal(PolicyEffect.Deny, _t.Runtime.Policy.Evaluate(operatorTab with { Mode = OperatingMode.ReadOnly }).Effect);
+        Assert.Equal(PolicyEffect.Deny, _t.Runtime.Policy.Evaluate(operatorTab with { Tab = operatorTab.Tab! with { OpenedBy = TabOpeners.Agent }, Task = null }).Effect);
+    }
+
+    [Fact]
     public void Emergency_stop_beats_everything_including_leases()
     {
         _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = _agent, ProfileIds = [_t.Profile.Id], Acknowledged = true }, "op");

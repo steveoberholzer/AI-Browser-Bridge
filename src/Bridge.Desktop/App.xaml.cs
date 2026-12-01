@@ -153,7 +153,7 @@ public partial class App : Application
             recordings, knowledge, events, clock), new BridgeApiOptions { Port = settings.ApiPort }, _logs!);
 
         var governance = new GovernanceViewModel(rt, ui, OperatorIdentity);
-        var activity = new ActivityViewModel(rt, ui, OperatorIdentity);
+        var activity = new ActivityViewModel(rt, ui, OperatorIdentity, new SessionReports(new SessionReportStore(db), rt, _audit, OperatorIdentity));
         var chat = new ChatViewModel(rt, ui, OperatorIdentity);
         var teaching = new TeachingViewModel(recordings, () => rt.Governance.ProfileConfirmed ? rt.Governance.Profile : null, browser.SetRecordingAsync, ui);
         var knowledgeVm = new KnowledgeViewModel(knowledge, packs, events, OperatorIdentity, ui);

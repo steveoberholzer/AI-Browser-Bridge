@@ -10,15 +10,35 @@
             <Border Style="{StaticResource Card}">
               <DockPanel>
                 <Button DockPanel.Dock="Right" Content="End task" Command="{Binding DataContext.EndTaskCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" />
+                <Button DockPanel.Dock="Right" Content="Report" Margin="0,0,6,0" ToolTip="Open a one-page report of this task so far" Command="{Binding DataContext.OpenReportCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" />
                 <StackPanel>
                   <TextBlock Text="{Binding Goal}" FontWeight="SemiBold" />
-                  <TextBlock Style="{StaticResource Subtle}"><Run Text="{Binding Id, Mode=OneWay}" /> · started <Run Text="{Binding StartedUtc, Mode=OneWay, StringFormat=t}" /></TextBlock>
+                  <TextBlock Style="{StaticResource Subtle}"><Run Text="{Binding Id, Mode=OneWay}" /> · started <Run Text="{Binding CreatedUtc, Mode=OneWay, Converter={StaticResource LocalTime}, ConverterParameter=t}" /></TextBlock>
                 </StackPanel>
               </DockPanel>
             </Border>
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
+      <Expander Header="Recent tasks and reports" IsExpanded="True" Margin="0,6,0,0" AutomationProperties.AutomationId="RecentTasks">
+        <StackPanel>
+          <TextBlock Style="{StaticResource Subtle}" TextWrapping="Wrap" Margin="0,2,0,4" Text="A report shows what the agent did, what you approved or declined, and anything that needs a look. It opens in your browser." />
+          <ItemsControl ItemsSource="{Binding RecentTasks}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <DockPanel Margin="0,2">
+                  <Button DockPanel.Dock="Right" Content="Report" Command="{Binding DataContext.OpenReportCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" AutomationProperties.AutomationId="{Binding Id, StringFormat=Report-{0}}" />
+                  <StackPanel>
+                    <TextBlock Text="{Binding Goal}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Style="{StaticResource Subtle}"><Run Text="{Binding State, Mode=OneWay}" /> · <Run Text="{Binding CreatedUtc, Mode=OneWay, Converter={StaticResource LocalTime}}" /></TextBlock>
+                  </StackPanel>
+                </DockPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Style="{StaticResource Subtle}" TextWrapping="Wrap" Text="{Binding ReportStatus}" AutomationProperties.AutomationId="ReportStatus" />
+        </StackPanel>
+      </Expander>
       <TextBlock Text="Agent actions (newest first)" Style="{StaticResource H2}" />
       <TextBlock Style="{StaticResource Subtle}" Text="Rows in state OutcomeUnknown were dispatched when a stop or crash happened: check the page, then mark whether they took effect." Margin="0,0,0,4" />
     </StackPanel>

@@ -168,13 +168,14 @@ public sealed class WebViewBrowserController : IBrowserController
 
     public TabInfo? GetTab(string tabId) => OnUiSync(() => Tabs.FirstOrDefault(t => t.TabId == tabId)?.Info);
 
-    public Task<TabInfo> CreateTabAsync(string? url, CancellationToken ct) => OnUi(async () => (await CreateTabCoreAsync(url, activate: true)).Info);
+    /// <summary>Agent-requested tab (the API's only tab-creation path).</summary>
+    public Task<TabInfo> CreateTabAsync(string? url, CancellationToken ct) => OnUi(async () => (await CreateTabCoreAsync(url, activate: true, TabOpeners.Agent)).Info);
 
-    public async Task<BrowserTab> CreateTabCoreAsync(string? url, bool activate)
+    public async Task<BrowserTab> CreateTabCoreAsync(string? url, bool activate, string openedBy = TabOpeners.Operator)
     {
         var profile = _profile ?? throw new BridgeException(ErrorCodes.OutOfScope, "No profile selected.", 409);
         var view = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.White };
-        var tab = new BrowserTab(profile.Id, view);
+        var tab = new BrowserTab(profile.Id, view, openedBy);
         Tabs.Add(tab);
         TabAdded?.Invoke(this, tab);
         if (activate) Activate(tab);
@@ -245,7 +246,7 @@ public sealed class WebViewBrowserController : IBrowserController
             var deferral = e.GetDeferral();
             try
             {
-                var newTab = await CreateTabCoreAsync(null, activate: true);
+                var newTab = await CreateTabCoreAsync(null, activate: true, TabOpeners.Page);
                 e.NewWindow = newTab.Core;
                 e.Handled = true;
             }
@@ -737,7 +738,7 @@ public sealed class WebViewBrowserController : IBrowserController
     public Task<ActionExecutionResult> ExecuteAsync(string tabId, BrowserActionRequest action, ElementInfo? resolved, long expectedGeneration, CancellationToken ct) => OnUi(async () =>
     {
         var tab = RequireTab(tabId);
-        if (tab.Crashed && !ActionTypeInfo.IsNavigation(action.Type!.Value))
+        if (tab.Crashed && !ActionTypeInfo.IsNavigation(action.Type!.Value) && action.Type != ActionType.Close)
             return ActionExecutionResult.Fail(ErrorCodes.BrowserCrashed, "The tab's browser process crashed; reload it first.");
         var needsSameDocument = resolved is not null || action.ExpectedDocumentGeneration is not null;
         if (needsSameDocument && tab.Generation != expectedGeneration)
@@ -765,6 +766,11 @@ public sealed class WebViewBrowserController : IBrowserController
                 return await NavigateAndWait(tab, core.GoForward, ct, sameDocumentOk: true);
             case ActionType.Reload:
                 return await NavigateAndWait(tab, core.Reload, ct);
+            case ActionType.Close:
+                if (Tabs.Count <= 1)
+                    return ActionExecutionResult.Fail(ErrorCodes.InvalidRequest, "This is the only open tab, so it stays open. Navigate it instead, or open another tab first.");
+                CloseTab(tab);
+                return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { closedTabId = tab.TabId, activeTabId = ActiveTab?.TabId }));
             case ActionType.Click:
                 return await Click(tab, action, resolved, gen, ct);
             case ActionType.Fill:

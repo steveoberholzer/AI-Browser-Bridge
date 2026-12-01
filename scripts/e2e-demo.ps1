@@ -37,6 +37,7 @@ $Out = Join-Path $DataDir "cli-out"
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $env:AIBB_DATA_DIR = $DataDir
 $env:AIBB_AGENT = "demo"
+$env:AIBB_NO_SHELL_OPEN = "1" # session reports are written but not opened in a browser
 
 # ---------------------------------------------------------------- helpers
 function Step([string]$Name, [scriptblock]$Body) {
@@ -348,6 +349,21 @@ try {
         @((Bridge @("tabs")).Json.result).Count -eq ($before + 1)
     }
 
+    Step "Close tab: the popup's tab closes without approval; the operator's own tab needs approval (cancelled)" {
+        $tabs = @((Bridge @("tabs")).Json.result)
+        $popup = $tabs | Where-Object { $_.openedBy -eq "page" } | Select-Object -Last 1
+        $mine = $tabs | Where-Object { $_.openedBy -eq "operator" } | Select-Object -First 1
+        $noTab = (Bridge @("close-tab")).Exit -eq 2
+        $closed = Bridge @("close-tab", "--tab", $popup.tabId, "--wait", "15")
+        $gone = -not (@((Bridge @("tabs")).Json.result) | Where-Object { $_.tabId -eq $popup.tabId })
+        $ask = Bridge @("close-tab", "--tab", $mine.tabId, "--wait", "0")
+        $held = $ask.Json.status -eq "pendingApproval"
+        Bridge @("cancel", $ask.Json.actionId) | Out-Null; Start-Sleep 1
+        $stillOpen = [bool](@((Bridge @("tabs")).Json.result) | Where-Object { $_.tabId -eq $mine.tabId })
+        if (-not ($noTab -and $closed.Exit -eq 0 -and $gone -and $held -and $stillOpen)) { Write-Host "    noTab=$noTab closed=$($closed.Exit) gone=$gone held=$held stillOpen=$stillOpen popup=$($popup.tabId) mine=$($mine.tabId)" }
+        $noTab -and $closed.Exit -eq 0 -and $gone -and $held -and $stillOpen
+    }
+
     Step "Download asks the operator; declining saves nothing" {
         $tabs = @((Bridge @("tabs")).Json.result); $first = $tabs[0].tabId
         Bridge @("navigate", "$Site/download.html", "--tab", $first, "--wait", "10") | Out-Null
@@ -470,7 +486,21 @@ try {
         [bool]$msg
     }
 
-    Bridge @("task-complete") | Out-Null
+    $taskId = (Bridge @("task-status")).Json.result.id
+    Bridge @("task-complete", "--summary", "E2E finished") | Out-Null
+    Step "Session report: Activity lists the finished task; Report writes a page with the operator's decisions and a verified audit log" {
+        Select-Ui "ActivityTab"; Start-Sleep 1
+        Invoke-Ui "Report-$taskId" 10
+        $path = $null
+        for ($i = 0; $i -lt 40 -and -not $path; $i++) { Start-Sleep -Milliseconds 250; if ((Ui-Text "ReportStatus") -match 'Report saved to (.+\.html)$') { $path = $Matches[1] } }
+        $html = if ($path) { Get-Content -Raw -Encoding UTF8 $path } else { "" }
+        if ($path) { Copy-Item $path (Join-Path $Out "session-report.html") }
+        $ok = $path -and $html -match "E2E demo on the local test site" -and $html -match "You approved" -and $html -match "You declined" -and
+            $html -match "Audit log verified" -and $html -match "E2E finished"
+        if (-not $ok) { Write-Host "    report path=$path status=$(Ui-Text 'ReportStatus')" }
+        $ok
+    }
+
     Step "Close and reopen: app restarts in Supervised, profile unconfirmed, no leases" {
         Stop-App; Start-App
         $s = (Bridge @("status")).Json.result

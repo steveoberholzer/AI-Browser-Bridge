@@ -48,6 +48,7 @@ public static class Program
                 "back" => await cli.Act("back", []),
                 "forward" => await cli.Act("forward", []),
                 "reload" => await cli.Act("reload", []),
+                "close-tab" => args.Opt("tab") is null ? throw new UsageException("close-tab --tab <id>  (ids from: bridge tabs)") : await cli.Act("close", []),
                 "click" => await cli.Act("click", new JsonObject { ["target"] = cli.Target(required: true) }),
                 "fill" => await cli.Act("fill", new JsonObject { ["target"] = cli.Target(required: true), ["value"] = cli.Value() }),
                 "select" => await cli.Act("select", new JsonObject { ["target"] = cli.Target(required: true), ["values"] = new JsonArray(cli.Values()) }),
@@ -171,6 +172,7 @@ public static class Program
           (the CLI remembers the task from task-start and uses it when --task is omitted)
         Act (all pass policy; may wait for operator approval):
           bridge navigate <url> | back | forward | reload        [--task <id>] [--tab <id>]
+          bridge close-tab --tab <id>          tabs you or the page opened close without approval; the last tab stays open
           bridge click  <target>                                [--task <id>]
           bridge fill   <target> (--value <v> | --value-stdin)   (use --value-stdin for anything sensitive)
           bridge select <target> --value <v>[,<v2>]

@@ -31,6 +31,8 @@ public static class McpTools
         ["additionalProperties"] = false,
     };
 
+    private static JsonObject Also(this JsonObject o, Action<JsonObject> change) { change(o); return o; }
+
     private static JsonObject With(JsonObject props, bool action, bool tab = true)
     {
         if (tab) props["tab"] = S("string", "Tab id (default: the active tab).");
@@ -65,6 +67,8 @@ public static class McpTools
         new("back", "Back", "History back.", With([], true), [], false),
         new("forward", "Forward", "History forward.", With([], true), [], false),
         new("reload", "Reload", "Reload the page.", With([], true), [], false),
+        new("close_tab", "Close tab", "Close a tab. Tabs you or the page opened (see openedBy in tabs) close without approval in Supervised mode; closing a tab the operator opened needs approval. The last open tab can't be closed.",
+            With(new JsonObject(), true, tab: false).Also(p => p["tab"] = S("string", "Id of the tab to close (from tabs).")), ["tab"], false),
         new("click", "Click", "Click an element. Risk comes from the real element (Save/Submit/Delete need approval in Supervised).",
             With(new JsonObject { ["target"] = TargetSchema("Element to click.") }, true), ["target"], false),
         new("fill", "Fill field", "Type a value into a field (replaces its content). Medium risk: usually needs approval unless the operator allowed all fields on this page.",

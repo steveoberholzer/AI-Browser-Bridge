@@ -44,7 +44,11 @@ in a sandbox (Codex), see "Permissions for the agent host" below before pairing.
    you actually observed, with URLs and times.
 8. **Sensitive input:** use `--value-stdin` for anything secret. Never ask the operator for passwords or MFA codes;
    the operator signs in manually. If the embedded browser can't sign in, report it; don't try to work around it.
-9. There is **no** API for you to approve actions, answer your own questions, change the mode, grant or extend
+9. **Tidy up your tabs.** `bridge tabs` shows `openedBy` for each tab: `agent` (you opened it with `new-tab`), `page`
+   (a popup or a link that opened a new tab) or `operator`. Close the ones you no longer need with
+   `bridge close-tab --tab <id>` (MCP: `close_tab`). Agent- and page-opened tabs close without approval in Supervised
+   mode. Closing the operator's own tab needs approval, so ask first, or leave it. The last open tab stays open.
+10. There is **no** API for you to approve actions, answer your own questions, change the mode, grant or extend
    leases, or edit policies. Don't ask the operator to paste tokens or run commands that would do so.
 
 ### Exit codes

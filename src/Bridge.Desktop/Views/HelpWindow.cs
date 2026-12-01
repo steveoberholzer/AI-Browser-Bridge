@@ -76,7 +76,7 @@ public sealed class HelpWindow : Window
         P("Register the bridge with the agent (see Connect an agent) and approve its pairing code under Diagnostics → Agents. Each agent gets its own identity in the audit log."),
         H2("4. Supervise"),
         Bullets(
-            "Activity shows what agents do, as they do it.",
+            "Activity shows what agents do, as they do it. Under Recent tasks and reports, Report opens a one-page summary of a task: what the agent did, what you approved or declined, and anything that needs a look.",
             "Approvals shows actions waiting for your decision. Nothing runs until you say Yes; no response means it doesn't run.",
             "Chat is where agents ask you questions and post progress.",
             "Mode: Read Only (look only), Supervised (the default: anything that changes data asks first) or Trusted (routine typing and clicks run; risky ones still ask).",

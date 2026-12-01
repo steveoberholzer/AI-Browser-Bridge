@@ -31,6 +31,7 @@ public sealed class FakeBrowserController : IBrowserController
         public long Generation = 1;
         public string Url = "about:blank";
         public string Title = "";
+        public string OpenedBy = TabOpeners.Operator;
         public List<SnapshotElement> Elements = [];
     }
 
@@ -66,13 +67,18 @@ public sealed class FakeBrowserController : IBrowserController
     private TabInfo Info(FakeTab t) => new()
     {
         TabId = t.Id, ProfileId = ActiveProfileId ?? "", DocumentGeneration = t.Generation, Url = t.Url, Origin = OriginUtil.GetOrigin(t.Url),
-        Title = t.Title, IsActive = t.Id == "tab-1",
+        Title = t.Title, IsActive = t.Id == "tab-1", OpenedBy = t.OpenedBy,
     };
 
     public IReadOnlyList<TabInfo> GetTabs() => _tabs.Values.OrderBy(t => t.Id).Select(Info).ToList();
     public TabInfo? GetTab(string tabId) => _tabs.TryGetValue(tabId, out var t) ? Info(t) : null;
 
-    public Task<TabInfo> CreateTabAsync(string? url, CancellationToken ct) => Task.FromResult(Info(AddTab(url ?? "about:blank")));
+    public Task<TabInfo> CreateTabAsync(string? url, CancellationToken ct)
+    {
+        var t = AddTab(url ?? "about:blank");
+        t.OpenedBy = TabOpeners.Agent;
+        return Task.FromResult(Info(t));
+    }
 
     public Task<TabSnapshot> GetSnapshotAsync(string tabId, int maxTextLength, CancellationToken ct)
     {
@@ -127,6 +133,12 @@ public sealed class FakeBrowserController : IBrowserController
         if (ExecutionGate is { } gate) await gate.Task.WaitAsync(ct);
         Executed.Enqueue((tabId, action));
         if (action.Type == ActionType.Navigate) { t.Url = action.Url!; t.Generation++; }
+        if (action.Type == ActionType.Close)
+        {
+            if (_tabs.Count <= 1) return ActionExecutionResult.Fail(ErrorCodes.InvalidRequest, "only tab");
+            _tabs.TryRemove(tabId, out _);
+            return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { closedTabId = tabId }));
+        }
         return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new { ok = true }), Info(t));
     }
 

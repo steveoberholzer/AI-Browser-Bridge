@@ -11,3 +11,16 @@ public sealed class ZeroToVisibilityConverter : IValueConverter
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => throw new NotSupportedException();
 }
+
+/// <summary>Shows a UTC timestamp in local time. Parameter: format string (default "g").</summary>
+public sealed class LocalTimeConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value switch
+    {
+        DateTimeOffset d => d.ToLocalTime().ToString(parameter as string ?? "g", CultureInfo.CurrentCulture),
+        DateTime d => d.ToLocalTime().ToString(parameter as string ?? "g", CultureInfo.CurrentCulture),
+        _ => "",
+    };
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => throw new NotSupportedException();
+}

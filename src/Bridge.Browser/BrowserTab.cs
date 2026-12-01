@@ -18,12 +18,12 @@ public sealed class BrowserTab : INotifyPropertyChanged
     private TaskCompletionSource<CoreWebView2NavigationCompletedEventArgs?>? _navigation;
     private readonly Dictionary<string, (DateTimeOffset Start, double StartTs, string Method, string Url, string? Type)> _pending = [];
 
-    public BrowserTab(string profileId, WebView2 view)
+    public BrowserTab(string profileId, WebView2 view, string openedBy = TabOpeners.Operator)
     {
         TabId = $"tab-{Interlocked.Increment(ref _counter)}";
         ProfileId = profileId;
         View = view;
-        _info = new TabInfo { TabId = TabId, ProfileId = profileId, Url = "about:blank", Origin = "about:" };
+        _info = new TabInfo { TabId = TabId, ProfileId = profileId, Url = "about:blank", Origin = "about:", OpenedBy = openedBy };
     }
 
     public string TabId { get; }

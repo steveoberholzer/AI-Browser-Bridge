@@ -112,6 +112,13 @@ public sealed record TabInfo
     public bool IsActive { get; init; }
     public string? LastNavigationError { get; init; }
     public int CrashCount { get; init; }
+    /// <summary>Who opened the tab: operator, agent (new_tab) or page (a popup or target=_blank link).</summary>
+    public string OpenedBy { get; init; } = TabOpeners.Operator;
+}
+
+public static class TabOpeners
+{
+    public const string Operator = "operator", Agent = "agent", Page = "page";
 }
 
 public sealed record SnapshotElement

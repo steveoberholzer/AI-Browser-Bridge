@@ -125,6 +125,26 @@ public sealed class McpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Close_tab_closes_agent_opened_tabs_without_approval_and_asks_for_the_operators()
+    {
+        Assert.False(IsError(await _c.Call("task_start", new JsonObject { ["goal"] = "tidy tabs" })));
+        Assert.True(IsError(await _c.Call("close_tab", new JsonObject()))); // tab is required: never guess which tab to close
+
+        var opened = Body(await _c.Call("new_tab", new JsonObject()));
+        var newTab = opened["result"]!["tabId"]!.GetValue<string>();
+        Assert.Equal("agent", opened["result"]!["openedBy"]!.GetValue<string>());
+        var closed = await _c.Call("close_tab", new JsonObject { ["tab"] = newTab, ["waitSeconds"] = 5 });
+        Assert.False(IsError(closed));
+        Assert.Equal("completed", Body(closed)["status"]!.GetValue<string>());
+        Assert.Null(_f.T.Browser.GetTab(newTab));
+
+        // tab-1 is the operator's own tab: closing it needs approval.
+        var pending = Body(await _c.Call("close_tab", new JsonObject { ["tab"] = "tab-1", ["waitSeconds"] = 1 }));
+        Assert.Equal("pendingApproval", pending["status"]!.GetValue<string>());
+        Assert.NotNull(_f.T.Browser.GetTab("tab-1"));
+    }
+
+    [Fact]
     public async Task Actions_go_through_policy_and_wait_for_the_operator()
     {
         Assert.False(IsError(await _c.Call("status")));

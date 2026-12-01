@@ -414,7 +414,7 @@ public static class ApiRoutes
         return new
         {
             t.TabId, t.DocumentGeneration, url = allowed ? Redactor.RedactUrl(t.Url) : "(outside allowed origins)", origin = allowed ? t.Origin : "(hidden)",
-            title = allowed ? t.Title : "", t.IsLoading, t.IsActive, t.LastNavigationError,
+            title = allowed ? t.Title : "", t.IsLoading, t.IsActive, t.LastNavigationError, t.OpenedBy,
         };
     }
 

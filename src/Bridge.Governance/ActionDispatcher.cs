@@ -737,6 +737,7 @@ public sealed class ActionDispatcher : IDisposable
             ActionType.Select => $"Select \"{value ?? string.Join(", ", req.Values ?? [])}\" in {DescribeTarget(r)}",
             ActionType.Click => $"Click {DescribeTarget(r)}",
             ActionType.Navigate => $"Navigate to {Redactor.RedactUrl(req.Url)}",
+            ActionType.Close => $"Close the tab ({req.TabId}{(string.IsNullOrEmpty(r.Origin) ? "" : ", " + r.Origin)})",
             _ => $"{req.Type} {DescribeTarget(r)}",
         };
     }

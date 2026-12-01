@@ -73,7 +73,7 @@ matches and approve it in the app (Diagnostics → Agents). The agent then calls
   `cancel` to withdraw it.
 
 Tools: `status`, `tabs`, `snapshot`, `screenshot`, `html`, `network`, `console`, `task_start`, `task_status`,
-`task_complete`, `new_tab`, `navigate`, `back`, `forward`, `reload`, `click`, `fill`, `select`, `key`, `scroll`,
+`task_complete`, `new_tab`, `close_tab`, `navigate`, `back`, `forward`, `reload`, `click`, `fill`, `select`, `key`, `scroll`,
 `wait`, `inspect`, `action_status`, `cancel`, `ask`, `question_status`, `say`, `messages`, `knowledge_search`,
 `knowledge_get`, `knowledge_propose`, `proposal_status`, `recordings`, `recording_get`, `pair`, `pair_status`.
 

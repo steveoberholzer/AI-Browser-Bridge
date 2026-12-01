@@ -279,6 +279,8 @@ public static class BridgePaths
     /// <summary>Folder holding settings.json and the optional org-restrictions.json.</summary>
     public static string Settings => Path.Combine(DataRoot, "settings");
     public static string Secrets => Path.Combine(DataRoot, "secrets");
+    /// <summary>Session reports written from the Activity tab.</summary>
+    public static string Reports => Path.Combine(DataRoot, "reports");
 }
 
 public sealed record DiscoveryInfo(int Port, int ProcessId, string Version, DateTimeOffset StartedUtc, string BaseUrl);

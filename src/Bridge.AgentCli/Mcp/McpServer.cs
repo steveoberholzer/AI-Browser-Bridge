@@ -53,6 +53,7 @@ public sealed class McpServer
         - Actions may wait for the operator. status "pendingApproval" is normal: call action_status with the actionId to keep waiting. Never look for another route around an approval or a denial; a denial is final.
         - Never ask the operator for passwords or MFA codes; they sign in themselves. Use ask to check anything you're unsure of.
         - Verify outcomes (a click is not a saved record) and report what you actually observed.
+        - Close tabs you no longer need with close_tab (tabs lists openedBy). Tabs you or the page opened close without approval; the operator's own tabs need approval.
         If a tool says NOT_PAIRED, call pair, give the operator the code, then call pair_status.
         """;
 
@@ -264,6 +265,9 @@ public sealed class McpServer
 
             case "navigate": return await Act("navigate", a, new JsonObject { ["url"] = Req(a, "url") }, ct);
             case "back" or "forward" or "reload": return await Act(name, a, [], ct);
+            case "close_tab":
+                if (Str(a, "tab") is null) throw new ToolArgumentException("tab is required: the id of the tab to close (from tabs).");
+                return await Act("close", a, [], ct);
             case "click": return await Act("click", a, new JsonObject { ["target"] = Target(a, true) }, ct);
             case "fill": return await Act("fill", a, new JsonObject { ["target"] = Target(a, true), ["value"] = Req(a, "value") }, ct);
             case "select":
