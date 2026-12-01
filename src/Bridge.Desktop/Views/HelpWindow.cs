@@ -9,7 +9,8 @@ using Bridge.Core.Util;
 
 namespace Bridge.Desktop.Views;
 
-public enum HelpTopic { GettingStarted, ConnectAgent, Approvals, Shortcuts, Troubleshooting, About }
+/// <summary>Order matches the tabs in the window.</summary>
+public enum HelpTopic { GettingStarted, ConnectAgent, Approvals, Teaching, Shortcuts, Troubleshooting, About }
 
 /// <summary>
 /// In-app help: getting started, connecting agents (MCP and CLI, with this machine's real paths), approvals and safety,
@@ -37,6 +38,7 @@ public sealed class HelpWindow : Window
         Add(HelpTopic.GettingStarted, "Getting started", GettingStarted());
         Add(HelpTopic.ConnectAgent, "Connect an agent", ConnectAgent());
         Add(HelpTopic.Approvals, "Approvals and safety", Approvals());
+        Add(HelpTopic.Teaching, "Teaching and procedures", Teaching());
         Add(HelpTopic.Shortcuts, "Keyboard shortcuts", Shortcuts());
         Add(HelpTopic.Troubleshooting, "Troubleshooting", Troubleshooting());
         Add(HelpTopic.About, "About", About());
@@ -80,7 +82,7 @@ public sealed class HelpWindow : Window
             "Mode: Read Only (look only), Supervised (the default: anything that changes data asks first) or Trusted (routine typing and clicks run; risky ones still ask).",
             "EMERGENCY STOP (Ctrl+Shift+X or Pause) halts all agent activity at once."),
         H2("5. Teach and reuse"),
-        P("Teach records a demonstration (passwords and secrets are never recorded). Agents can turn it into a procedure; you review it under Knowledge before any agent can use it."));
+        P("Teach records a demonstration (passwords and secrets are never recorded). Agents can turn it into a procedure; you review it under Knowledge before any agent can use it. See Teaching and procedures."));
 
     private UIElement ConnectAgent()
     {
@@ -135,6 +137,32 @@ public sealed class HelpWindow : Window
             "Unrestricted…: a time-boxed lease for one agent, with a red banner while it's active. Organisational restrictions still apply. Restore Safety Gates ends it."),
         H2("Emergency stop"),
         P("Ctrl+Shift+X, Pause, the EMERGENCY STOP button or the tray icon's menu. Stops everything, cancels waiting actions and ends leases and temporary grants. Resume returns to Supervised."));
+
+    private UIElement Teaching() => Stack(
+        P("Show the bridge how a job is done once, and agents can reuse it as a procedure. You do the work yourself in the browser; the Teach tab writes down each step."),
+        H2("Record a demonstration"),
+        Numbered(
+            "Choose and confirm the profile (Profile list, then Confirm profile). Recording needs one.",
+            "Open the Teach tab in the side panel. Fill in Procedure name (e.g. \"Create a guest user\"), Application (e.g. \"Entra\") and Goal. Optionally add extra sensitive CSS selectors: fields that must never be recorded, beyond the built-in ones.",
+            "Click ● Start recording, then do the task in the browser as you normally would. Page loads, clicks, field changes, list choices and Enter/submit keys are captured.",
+            "Narrate as you go: pick a kind, type a note and click Add. annotation = why you're doing this; decision = a rule (\"if the user already exists, skip to step 5\"); expected = what should happen next; exception = what to do when it goes wrong.",
+            "Use ❚❚ Pause and ▶ Resume to keep side trips out, and Undo last step to drop a mistake. The Timeline shows every captured step.",
+            "Tick Share with paired agents if agents should see it, then click ■ Stop. Sharing is applied when you stop."),
+        H2("What is never recorded"),
+        Bullets(
+            "Passwords, hidden fields, tokens, one-time codes and any field you marked sensitive (the step is kept, the value isn't).",
+            "Sign-in pages: recording pauses automatically, so your credentials stay out of it."),
+        H2("From recording to procedure"),
+        Numbered(
+            "An agent reads the shared recording (MCP: recordings and recording_get; CLI: bridge recordings and bridge recording-get <id>).",
+            "It turns the steps into a parameterised procedure and submits it (knowledge_propose). A proposal never becomes approved by itself.",
+            "The proposal arrives in the Knowledge tab. Click Accept → review, check the steps, then Approve, or Reject it.",
+            "Approved procedures are offered to agents through knowledge_search and knowledge_get. You can Deprecate a procedure, Roll back to an earlier version, or Diff versions."),
+        H2("Good to know"),
+        Bullets(
+            "A procedure is guidance on how to do something, not permission: every action an agent takes while following it still goes through your approvals and policy.",
+            "Procedures are either generic (offered everywhere) or tied to one customer (offered only with that customer's profiles).",
+            "Import pack… and Export approved… in the Knowledge tab move approved procedures between machines. Imported procedures arrive as untrusted drafts that you review again."));
 
     private UIElement Shortcuts()
     {
@@ -246,6 +274,21 @@ public sealed class HelpWindow : Window
             DockPanel.SetDock(dot, Dock.Left);
             row.Children.Add(dot);
             row.Children.Add(new TextBlock { Text = item, TextWrapping = TextWrapping.Wrap, LineHeight = 19 });
+            s.Children.Add(row);
+        }
+        return s;
+    }
+
+    private static StackPanel Numbered(params string[] items)
+    {
+        var s = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        for (var i = 0; i < items.Length; i++)
+        {
+            var row = new DockPanel { Margin = new Thickness(4, 2, 0, 4) };
+            var n = new TextBlock { Text = $"{i + 1}.", Width = 20, FontWeight = FontWeights.SemiBold };
+            DockPanel.SetDock(n, Dock.Left);
+            row.Children.Add(n);
+            row.Children.Add(new TextBlock { Text = items[i], TextWrapping = TextWrapping.Wrap, LineHeight = 19 });
             s.Children.Add(row);
         }
         return s;

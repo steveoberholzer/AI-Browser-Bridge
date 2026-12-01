@@ -156,7 +156,7 @@ Automation can't see shell balloon notifications (not even a control balloon fro
 ## Help menu
 
 A **?** button in the toolbar (and **F1**) opens Help. Its menu offers Getting started, Connect an agent, Approvals and
-safety, Keyboard shortcuts, Troubleshooting, and About. It's a non-modal window, so the operator can keep it open while
+safety, Teaching and procedures, Keyboard shortcuts, Troubleshooting, and About. It's a non-modal window, so the operator can keep it open while
 working. **Connect an agent** shows this machine's real `bridge.exe` path, data folder and API address. It has
 ready-to-paste setup (with Copy buttons) for Claude Code (`claude mcp add …`), Codex (`config.toml`) and the CLI. It
 never shows a token. About shows version, build, edition and folders, with buttons to open the data and documentation
