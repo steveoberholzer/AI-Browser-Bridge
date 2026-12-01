@@ -225,7 +225,7 @@ report without opening a browser (used by the E2E script).
 
 Verified by unit tests (a real task through the dispatcher: allowed, approved and declined actions, a question,
 encoding of agent text, audit check; decision classification for grants, rules, leases and blocks) and the E2E
-session-report step.
+session-report step. **Live check (2026-12-01): the operator opened reports for real Codex tasks and found them useful.**
 
 ## Close tab
 
@@ -240,6 +240,7 @@ way to, and a live Codex session had to ask the operator to close a tab by hand.
 
 Verified by a policy unit test, an MCP integration test (open, close without approval, the operator's tab held for
 approval), and the E2E close-tab step (the real popup tab closes, and the operator's tab is held and then cancelled).
+**Live check (2026-12-01): a Codex session closed tabs through `close_tab`, confirmed by the operator.**
 Limit: a popup the operator opened themselves also counts as `page`, so an agent can close it without asking.
 
 ## Unsupported capabilities
