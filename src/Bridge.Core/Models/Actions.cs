@@ -302,9 +302,9 @@ public static class ActionTypeInfo
 
     public static bool NeedsTarget(ActionType t) =>
         t is ActionType.Click or ActionType.Fill or ActionType.Select or ActionType.Inspect
-            or ActionType.Hover or ActionType.DoubleClick or ActionType.RightClick or ActionType.Drag or ActionType.Upload;
+            or ActionType.Hover or ActionType.DoubleClick or ActionType.RightClick or ActionType.Drag or ActionType.Upload or ActionType.Choose;
 
     /// <summary>Actions that move the real mouse over an element (the tab is brought to the front first).</summary>
     public static bool IsPointer(ActionType t) =>
-        t is ActionType.Click or ActionType.Hover or ActionType.DoubleClick or ActionType.RightClick or ActionType.Drag or ActionType.Upload;
+        t is ActionType.Click or ActionType.Hover or ActionType.DoubleClick or ActionType.RightClick or ActionType.Drag or ActionType.Upload or ActionType.Choose;
 }

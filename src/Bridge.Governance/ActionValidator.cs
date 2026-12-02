@@ -31,6 +31,7 @@ public static partial class ActionValidator
             ActionType.Drag => ["target", "destination"],
             ActionType.Upload => ["target", "files"],
             ActionType.Dialog => ["accept", "value"],
+            ActionType.Choose => ["target", "value"],
             ActionType.Fill => ["target", "value"],
             ActionType.Select => ["target", "value", "values"],
             ActionType.Key => ["key", "modifiers", "target"],
@@ -81,6 +82,11 @@ public static partial class ActionValidator
                 if (r.Files is null || r.Files.Count == 0) Fail("'files' is required for upload.");
                 if (r.Files!.Count > UploadFiles.MaxFiles) Fail($"At most {UploadFiles.MaxFiles} files per upload.");
                 if (r.Files.Any(f => string.IsNullOrWhiteSpace(f) || f.Length > 1024)) Fail("Each file must be a path of at most 1024 characters.");
+                break;
+            case ActionType.Choose:
+                RequireTarget(r);
+                if (r.Target!.IsCoordinate) Fail("choose needs an element target (the dropdown), not coordinates.");
+                if (string.IsNullOrWhiteSpace(r.Value) || r.Value.Length > 500) Fail("'value' (the option's text) is required for choose (max 500 chars).");
                 break;
             case ActionType.Dialog:
                 if (r.Accept is null) Fail("'accept' is required for dialog: true for OK / Leave, false for Cancel / Stay.");

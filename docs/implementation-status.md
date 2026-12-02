@@ -23,10 +23,10 @@ Things that weren't tested are listed as such.
 
 | Project | Passed | Failed | What it covers |
 |---|---|---|---|
-| Bridge.UnitTests | **116** | 0 | Page dialogs (blocking, risk per kind, Read Only dismiss, answer bound to its dialog, no grant widening, validator, hash), approval preview attached but never serialised, Pointer actions (hover/right-click/double-click/drag risk, Read Only, no grant widening, upload approval in Trusted, file-swap refusal, upload folder checks, validator, hash binding), Session report (a real task: allowed, approved and declined actions, a question, agent text encoded, audit check; decision classification), closing a tab (risk by who opened it, Read Only, task required), policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, page grants (other fields yes; secrets, clicks, a new page, stop and expiry no; queued requests approved), profile templates, frame snapshot merging, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions (rendered markdown follows status), rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
+| Bridge.UnitTests | **120** | 0 | choose (risk, Trusted, Read Only, page grant, validator), Page dialogs (blocking, risk per kind, Read Only dismiss, answer bound to its dialog, no grant widening, validator, hash), approval preview attached but never serialised, Pointer actions (hover/right-click/double-click/drag risk, Read Only, no grant widening, upload approval in Trusted, file-swap refusal, upload folder checks, validator, hash binding), Session report (a real task: allowed, approved and declined actions, a question, agent text encoded, audit check; decision classification), closing a tab (risk by who opened it, Read Only, task required), policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, page grants (other fields yes; secrets, clicks, a new page, stop and expiry no; queued requests approved), profile templates, frame snapshot merging, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions (rendered markdown follows status), rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
 | Bridge.IntegrationTests | **52** | 0 | Tables endpoint; 409 DIALOG_OPEN while a dialog is open, dialog in tabs; MCP server over real pipes (pointer tools listed, upload needs full paths, drag held for approval; close_tab: needs a tab, closes an agent-opened tab without approval, holds the operator's tab; protocol negotiation, tool schemas, no approve/mode/lease/script tools, pending then approved, denial, pairing without exposing the token, bridge not running). Real Kestrel host: public vs authenticated routes, every route rejects unauthenticated calls, bad Host, CORS preflight refused, malformed and unknown JSON, oversized body, loopback-only listener, missing scope, rate limit, pairing returns the token once, safe read, blocked then approved delete, denials, privileged script, stale generation and locator, cross-agent isolation, parallel requests serialised, audit failure 503, emergency stop over HTTP, idempotency header, screenshot, question round trip, proposals need review, recording visibility, SSE with `Last-Event-ID` replay, OpenAPI contract (every mapped route is documented) |
 | Bridge.UiTests | **40** | 0 | CLI exit code for an action that failed after waiting (HTTP 200, status failed). Help: finding bridge.exe (beside the app, or in a source checkout) and the docs folder; the Codex TOML and Claude Code command snippets (quoting and escaping). The real WPF window's stop shortcuts are bound. Approval card Yes/No/Chat → back to decision. Cancellation. Expiry. Typed confirmation for a critical PROD delete. Emergency stop and resume. Unrestricted can't be picked as a mode. Lease warning acknowledgement and `UNRESTRICTED` typed confirmation. Red banner and countdown. Restore Safety Gates. Lease expiry. Restart safe mode (new runtime on the same database: Supervised, unconfirmed, no leases, pairing kept). Download/permission prompt defaults to No. Org restrictions load from the documented path and fail closed. Network log: blocked requests logged once, out-of-process frame documents added without duplicates. CLI argument parsing, exit codes, DPAPI token store. |
-| **Total** | **208** | **0** | |
+| **Total** | **212** | **0** | |
 
 One full-suite run had a single failure in the UI test `NetworkLogTests.Request_blocked_in_read_only_is_logged_once_whether_or_not_devtools_reports_it` (code not touched by this change). It passed in 6 isolated reruns and 4 further full UI-suite runs, so it looks timing-sensitive; it hasn't been investigated yet.
 
@@ -34,7 +34,7 @@ One full-suite run had a single failure in the UI test `NetworkLogTests.Request_
 
 This drives the real desktop app, with real WebView2 and the real `bridge` CLI, against the local test site. It uses
 a throw-away data folder, and the operator side is driven through Windows UI Automation. Latest full pass on
-2026-12-01: **43 / 43 steps passed** (2026-12-02), including 7a (page grant), 7b (MCP server), 17a (close tab), 17b–17e (pointer actions), 17f–17h (page dialogs, card preview, tables) and 28a (session report). `-Only <pattern>` runs the setup steps plus the matching steps. Note: steps 21 to 23 send
+2026-12-01: **44 / 44 steps passed** (2026-12-02), including 7a (page grant), 7b (MCP server), 17a (close tab), 17b–17e (pointer actions), 17f–17h (page dialogs, card preview, tables), 17i (custom dropdowns) and 28a (session report). `-Only <pattern>` runs the setup steps plus the matching steps. Note: steps 21 to 23 send
 synthetic keystrokes, and Windows refuses them ("Access is denied") while a Remote Desktop session is idle or
 locked. Run the script with an active desktop.
 
@@ -67,6 +67,7 @@ locked. Run the script with an active desktop.
 17f. **Page dialogs (confirm)**: clicking "Remove draft" asks first, and its card shows a picture with the button outlined. The confirm appears in the snapshot and blocks other actions (`DIALOG_OPEN`). Dismiss keeps the draft; an approved OK deletes it.
 17g. **Page dialogs (alert, prompt, leave page)**: the operator's dialog bar appears; an alert is closed without a prompt; a prompt is answered "Q3 plan" after approval; with unsaved changes, navigating away stops at the leave-page question (stay keeps the page; an approved leave goes).
 17h. **Tables**: an HTML table and an ARIA grid come back as headers and rows; password values in grid cells never appear.
+17i. **Custom dropdowns (choose)**: a div list (chosen under "Yes to all fields on this page", which then covers the rest), a type-ahead with late results ("Ben" → "Ben Carter"), a menu appended to the end of the page, and a native select. "Aus" is refused as ambiguous, "Mars" isn't found (the options are listed), and a disabled option is refused, each leaving the earlier choice unchanged.
 17a. **Close tab**: the popup's tab (`openedBy: page`) closes without approval. `close-tab` without `--tab` is a usage error, and closing the operator's own tab is held for approval (then cancelled, and the tab stays open).
 18. A download prompts the operator; declining saves nothing.
 19. Read Only mode: the page's POST is blocked in the browser (403), the server never receives it, and the network log lists it exactly once, flagged blocked.
@@ -84,7 +85,7 @@ locked. Run the script with an active desktop.
 28. Close and reopen: Supervised, profile unconfirmed, no lease.
 29. A second agent pairs after the restart, retrieves the approved procedure, and can't act without the `browser:act` scope.
 
-(Steps 4 and 6 are two script steps each, and 7a, 7b, 17a–17h, 19a and 28a are their own steps, giving 43 in total.)
+(Steps 4 and 6 are two script steps each, and 7a, 7b, 17a–17i, 19a and 28a are their own steps, giving 44 in total.)
 
 The definition of done (spec §16) is covered by steps 2, 7, 9, 11, 23–29, plus the UI tests for "changed proposal
 requires fresh approval" and the audit inspection in step 27.
@@ -129,6 +130,8 @@ Live probe against the test site (delayed fetch, autosave POST, Read Only, same-
 | Frames nested inside a cross-origin frame | Requests: auto-attach is recursive, not tested. Documents: not recorded. | Not verified |
 
 ## Known gaps
+
+- Once on 2026-12-02 the UI test run (Bridge.UiTests) stalled for over 10 minutes during a full-suite run; it was stopped, and two reruns (alone and with the whole suite, with a hang detector) passed in seconds. The cause wasn't found.
 
 All of the earlier known gaps were fixed (see the table above). What remains is by design or not yet covered:
 
@@ -354,6 +357,46 @@ Verified by:
 - API tests: tables, 409 while a dialog is open, dialog shown in tabs;
 - three E2E steps on the real app: confirm dismiss and accept, alert, prompt with an answer, leave page (stay, then
   leave), the operator bar, the card preview, and an HTML table plus an ARIA grid.
+
+## Custom dropdowns: choose
+
+`choose` (CLI `bridge choose <target> --value "<text>"`, MCP `choose`) picks an option in dropdowns that aren't a plain
+`<select>`: lists built from divs, type-ahead boxes, and menus.
+
+- **How it works:**
+  - Reads the control's state.
+  - Opens it with a real click. When it's a text box, it clears it and types the value so a type-ahead list filters.
+    It doesn't click a list that's already open, which would close it.
+  - Looks for the option for up to 5 s, so lists that animate or load from a server still work. It looks first in the
+    popup the control names (`aria-controls`/`aria-owns`), then in any visible option, menu item or tree item on the
+    page, which covers menus appended to the end of the page.
+  - Clicks the option with the real mouse, after a hit test.
+  - Reads back what the control (or its container) shows and reports `verified`.
+- **No guessing:**
+  - Matching is exact, then starts-with, then contains.
+  - Different options that match give `AMBIGUOUS_TARGET`, with the candidates listed. No match gives
+    `ELEMENT_NOT_FOUND`, with the visible options listed. A disabled option gives `ELEMENT_NOT_INTERACTABLE`.
+  - In each of those cases the list is closed again (Escape) and nothing is chosen.
+- **Native selects:** a native `<select>` target is handled like `select`.
+- **Governance:** like `fill`/`select`. Medium (High on a secret field); auto-allowed in Trusted; covered by "Yes to
+  all fields on this page" (the card text says "fields and dropdowns").
+- **Limits:**
+  - Top-level page only (not inside cross-origin frames).
+  - Picks one option per call (multi-select widgets need one call per option).
+  - `verified` can be false on widgets that show the choice somewhere the bridge doesn't look. The action still
+    succeeds; the agent is told to check with a snapshot.
+- **Test page:** `tests/Bridge.TestSite/Pages/dropdowns.html`.
+
+Verified by:
+- unit tests: Medium/High risk, Trusted, Read Only, page grant coverage, validator;
+- the MCP tool list;
+- one E2E step on the real app, covering:
+  - a div list chosen under "Yes to all fields on this page";
+  - a type-ahead whose results arrive after 400 ms, with "Ben" matching "Ben Carter";
+  - a menu appended to the end of the page;
+  - a native select;
+  - "Aus" refused as ambiguous, "Mars" not found with the options listed, and a disabled option refused;
+  - the earlier choice left unchanged.
 
 ## Unsupported capabilities
 

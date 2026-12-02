@@ -148,7 +148,7 @@ public sealed class McpTests : IAsyncLifetime
     public async Task Pointer_tools_are_listed_and_upload_needs_full_paths()
     {
         var names = ((JsonArray)(await _c.Request("tools/list"))["result"]!["tools"]!).Select(t => t!["name"]!.GetValue<string>()).ToList();
-        foreach (var expected in new[] { "hover", "double_click", "right_click", "drag", "upload", "close_tab" }) Assert.Contains(expected, names);
+        foreach (var expected in new[] { "hover", "double_click", "right_click", "drag", "upload", "close_tab", "dialog", "tables", "choose" }) Assert.Contains(expected, names);
         Assert.False(IsError(await _c.Call("task_start", new JsonObject { ["goal"] = "pointer" })));
         Assert.True(IsError(await _c.Call("upload", new JsonObject { ["tab"] = "tab-1", ["target"] = new JsonObject { ["name"] = "Attach files" }, ["files"] = new JsonArray("report.pdf") })));
         Assert.True(IsError(await _c.Call("drag", new JsonObject { ["tab"] = "tab-1", ["target"] = new JsonObject { ["name"] = "Task A" } }))); // "to" is required

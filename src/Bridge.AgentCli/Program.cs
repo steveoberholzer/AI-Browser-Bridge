@@ -63,6 +63,7 @@ public static class Program
                 "drag" => await cli.Act("drag", new JsonObject { ["target"] = cli.Target(required: true), ["destination"] = cli.Target(required: true, prefix: "to-") }),
                 "upload" => await cli.Act("upload", new JsonObject { ["target"] = cli.Target(required: true), ["files"] = cli.Files() }),
                 "fill" => await cli.Act("fill", new JsonObject { ["target"] = cli.Target(required: true), ["value"] = cli.Value() }),
+                "choose" => await cli.Act("choose", new JsonObject { ["target"] = cli.Target(required: true), ["value"] = cli.Value() }),
                 "select" => await cli.Act("select", new JsonObject { ["target"] = cli.Target(required: true), ["values"] = new JsonArray(cli.Values()) }),
                 "key" => await cli.Act("key", new JsonObject
                 {
@@ -195,6 +196,8 @@ public static class Program
           bridge click  <target>                                [--task <id>]
           bridge fill   <target> (--value <v> | --value-stdin)   (use --value-stdin for anything sensitive)
           bridge select <target> --value <v>[,<v2>]
+          bridge choose <target> --value "<option text>"   custom dropdowns (type-ahead boxes, pickers, menus built from
+                                divs): opens it, picks the option by its text, reports what it shows (verified)
           bridge key <Enter|Tab|Escape|a...> [<target>] [--modifiers Control,Shift]
           bridge scroll [<target>] [--dy 600] | wait [--text-contains s] [--url-contains s] [--state load|idle] [<target>] [--gone]
           bridge inspect <target>

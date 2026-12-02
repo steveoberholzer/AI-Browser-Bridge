@@ -291,6 +291,7 @@ public sealed class McpServer
                 return await Act("upload", a, new JsonObject { ["target"] = Target(a, true), ["files"] = files }, ct);
             }
             case "fill": return await Act("fill", a, new JsonObject { ["target"] = Target(a, true), ["value"] = Req(a, "value") }, ct);
+            case "choose": return await Act("choose", a, new JsonObject { ["target"] = Target(a, true), ["value"] = Req(a, "value") }, ct);
             case "select":
                 return await Act("select", a, new JsonObject { ["target"] = Target(a, true), ["values"] = StrArray(a, "values") ?? throw new ToolArgumentException("values is required.") }, ct);
             case "key":

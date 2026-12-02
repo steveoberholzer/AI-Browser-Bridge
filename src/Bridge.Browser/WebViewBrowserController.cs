@@ -865,6 +865,8 @@ public sealed class WebViewBrowserController : IBrowserController
                 return await Upload(tab, action, resolved!, gen, ct);
             case ActionType.Fill:
                 return await Fill(tab, action, resolved!, gen, ct);
+            case ActionType.Choose:
+                return await Choose(tab, action, resolved!, gen, ct);
             case ActionType.Select:
             {
                 var values = action.Values ?? [action.Value!];
@@ -1175,6 +1177,86 @@ public sealed class WebViewBrowserController : IBrowserController
         if (!hit.GetProperty("hit").GetBoolean())
             return (0, 0, $"The frame is covered by {hit.GetProperty("obscuredBy").GetString()} at that point (or the element is outside the frame's visible area); nothing was clicked.");
         return (x, y, null);
+    }
+
+    /// <summary>
+    /// Custom dropdowns: opens the control with a real click (typing the text to filter when it's a text box), finds the
+    /// visible option by its name (exact, then starts-with, then contains; never a guess between different options),
+    /// clicks it, and reports what the control shows afterwards. A native select is handled like select.
+    /// </summary>
+    private async Task<ActionExecutionResult> Choose(BrowserTab tab, BrowserActionRequest action, ElementInfo resolved, long gen, CancellationToken ct)
+    {
+        if (FrameSnapshots.TryParseRef(resolved.Ref, out _, out _))
+            return ActionExecutionResult.Fail(ErrorCodes.Unsupported, "choose inside a cross-origin frame isn't supported; use click on the dropdown, then click the option.");
+        var text = action.Value!;
+        var core = tab.Core!;
+        var info = await Agent(tab, $"chooseInfo({J(resolved.Ref)}, {gen})");
+        if (info.GetProperty("native").GetBoolean())
+        {
+            var r = await Agent(tab, $"select({J(resolved.Ref)}, {gen}, {J(new[] { text })})");
+            return ActionExecutionResult.Ok(r, tab.Info);
+        }
+
+        async Task<string?> ClickRef(string reference, string verb)
+        {
+            var prep = await Agent(tab, $"prepareClick({J(reference)}, {gen})");
+            if (prep.GetProperty("obscured").GetBoolean()) return $"The {verb} is covered by {prep.GetProperty("obscuredBy").GetString()}; nothing was chosen.";
+            double x = prep.GetProperty("x").GetDouble(), y = prep.GetProperty("y").GetDouble();
+            await Mouse(core, "mouseMoved", x, y, 0);
+            await Mouse(core, "mousePressed", x, y, 0, "left", 1, 1);
+            await Mouse(core, "mouseReleased", x, y, 0, "left", 1);
+            return null;
+        }
+
+        var editable = info.GetProperty("editable").GetBoolean();
+        if (editable)
+        {
+            // Type-ahead box: click to focus (and open), then type the text so the list filters to it.
+            if (await ClickRef(resolved.Ref, "dropdown") is { } covered) return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable, covered);
+            await Agent(tab, $"focusAndClear({J(resolved.Ref)}, {gen})");
+            await core.CallDevToolsProtocolMethodAsync("Input.insertText", J(new { text }));
+        }
+        else if (!info.GetProperty("expanded").GetBoolean())
+        {
+            if (await ClickRef(resolved.Ref, "dropdown") is { } covered) return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable, covered);
+        }
+
+        // Lists often open after an animation or a server lookup: look for the option for a few seconds.
+        JsonElement found = default;
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        do
+        {
+            await Task.Delay(150, ct);
+            try { found = await Agent(tab, $"findOption({J(resolved.Ref)}, {gen}, {J(text)})"); }
+            catch (BridgeException) { await SendKey(core, "Escape", null); throw; } // ambiguous or disabled: close the list
+        } while (!found.GetProperty("found").GetBoolean() && DateTime.UtcNow < deadline);
+
+        if (!found.GetProperty("found").GetBoolean())
+        {
+            await SendKey(core, "Escape", null); // leave the page as it was: close the list
+            var options = found.GetProperty("options").EnumerateArray().Select(o => o.GetString()).ToList();
+            return ActionExecutionResult.Fail(ErrorCodes.ElementNotFound, options.Count == 0
+                ? "No list of options appeared after opening the dropdown, so nothing was chosen. Take a snapshot: it may need a click on a different part of the control."
+                : $"No option matches \"{Redactor.Truncate(text, 80)}\", so nothing was chosen. Visible options: {string.Join(", ", options.Take(20).Select(o => $"\"{Redactor.Truncate(o, 60)}\""))}.");
+        }
+        var chosen = found.GetProperty("name").GetString() ?? text;
+        if (await ClickRef(found.GetProperty("ref").GetString()!, "option") is { } hidden)
+        {
+            await SendKey(core, "Escape", null);
+            return ActionExecutionResult.Fail(ErrorCodes.ElementNotInteractable, hidden);
+        }
+        await SettleAfterInput(tab, ct);
+
+        // Report what the control shows now. "verified" is false when the page doesn't display the choice where the
+        // bridge can see it (for example, chips elsewhere): check with a snapshot before relying on it.
+        var after = await Agent(tab, $"chooseInfo({J(resolved.Ref)}, {gen})");
+        var shown = after.GetProperty("shown").GetString() ?? "";
+        var around = after.GetProperty("around").GetString() ?? "";
+        var verified = shown.Contains(chosen, StringComparison.OrdinalIgnoreCase) || around.Contains(chosen, StringComparison.OrdinalIgnoreCase);
+        return ActionExecutionResult.Ok(JsonSerializer.SerializeToElement(new
+        {
+            chosen = Redactor.RedactText(chosen), verified, shown = Redactor.Truncate(Redactor.RedactText(shown.Length > 0 ? shown : around), 200),
+        }, BridgeJson.Options), tab.Info);
     }
 
     private async Task<ActionExecutionResult> Fill(BrowserTab tab, BrowserActionRequest action, ElementInfo resolved, long gen, CancellationToken ct)

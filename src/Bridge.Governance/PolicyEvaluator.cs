@@ -113,7 +113,7 @@ public sealed class PolicyEvaluator(RuleSet rules, LeaseService leases) : IPolic
                 return Deny(ErrorCodes.ModeDenied, $"Read Only mode permits observation and safe navigation only ({riskReason}).", risk);
             case OperatingMode.Trusted:
                 if (risk <= RiskLevel.Low) return AllowByMode();
-                if (risk == RiskLevel.Medium && ctx.Type is ActionType.Fill or ActionType.Select or ActionType.Navigate or ActionType.Key or ActionType.Click or ActionType.DoubleClick or ActionType.Dialog)
+                if (risk == RiskLevel.Medium && ctx.Type is ActionType.Fill or ActionType.Select or ActionType.Navigate or ActionType.Key or ActionType.Click or ActionType.DoubleClick or ActionType.Dialog or ActionType.Choose)
                     return AllowByMode();
                 return Approval(riskReason);
             default: // Supervised (and any unexpected value)
@@ -236,6 +236,9 @@ public static partial class RiskClassifier
                 return (RiskLevel.Medium, "typing changes form state and may trigger autosave");
             case ActionType.Select:
                 return (RiskLevel.Medium, "selection changes form state and may trigger autosave");
+            case ActionType.Choose:
+                if (el?.Sensitive == true) return (RiskLevel.High, "credential/secret field");
+                return el is null ? (RiskLevel.Unknown, "target not resolved") : (RiskLevel.Medium, "choosing an option changes form state and may trigger autosave");
             case ActionType.Key:
             {
                 var key = ctx.Action.Key ?? "";

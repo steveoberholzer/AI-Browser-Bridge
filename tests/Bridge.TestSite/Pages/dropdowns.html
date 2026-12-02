@@ -1,0 +1,80 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Custom dropdowns - Fixture</title>
+<style>
+body{font-family:Segoe UI,system-ui,sans-serif;margin:2rem;max-width:900px;color:#1b1b1f}
+.card{border:1px solid #ccc;border-radius:6px;padding:1rem;margin:1rem 0;position:relative}
+.list{list-style:none;margin:0;padding:.2rem;border:1px solid #999;background:#fff;position:absolute;z-index:5;min-width:220px;max-height:120px;overflow:auto}
+.list li{padding:.35rem .5rem;cursor:pointer}.list li:hover{background:#eef}
+.list li[aria-disabled=true]{color:#999}
+button.combo{min-width:220px;text-align:left}
+#statusMenu{position:absolute;background:#fff;border:1px solid #999;padding:.2rem;z-index:9}
+#statusMenu div{padding:.35rem .6rem;cursor:pointer}
+#status{font-weight:600;margin-top:1rem}
+</style></head><body>
+<nav><a href="/">Home</a></nav>
+<h1>Custom dropdowns</h1>
+
+<div class="card"><h2>Country (list built from divs)</h2>
+  <span id="country-label">Country</span>
+  <button type="button" class="combo" id="country" role="combobox" aria-labelledby="country-label" aria-haspopup="listbox" aria-expanded="false" aria-controls="country-list">Choose a country</button>
+  <ul class="list" id="country-list" role="listbox" hidden>
+    <li role="option">Australia</li><li role="option">Austria</li><li role="option" aria-disabled="true">Antarctica (unavailable)</li>
+    <li role="option">Canada</li><li role="option">Ireland</li><li role="option">New Zealand</li><li role="option">United Kingdom</li><li role="option">United States</li>
+  </ul>
+</div>
+
+<div class="card"><h2>Assignee (type to search, results load from the server)</h2>
+  <input id="assignee" role="combobox" aria-label="Assignee" aria-autocomplete="list" aria-expanded="false" aria-controls="people" autocomplete="off" placeholder="Type a name">
+  <ul class="list" id="people" role="listbox" hidden></ul>
+</div>
+
+<div class="card"><h2>Ticket status (menu opened at the end of the page)</h2>
+  <button type="button" id="statusBtn" aria-haspopup="menu" aria-label="Ticket status">Status: New</button>
+</div>
+
+<div class="card"><h2>Priority (a plain select)</h2>
+  <label for="prio">Priority</label>
+  <select id="prio"><option>Low</option><option>Normal</option><option>High</option></select>
+</div>
+
+<div id="status" role="status">Ready</div>
+<script>
+const status = t => { document.getElementById('status').textContent = t; };
+// Country: a button that opens a listbox
+const country = document.getElementById('country'), clist = document.getElementById('country-list');
+const openList = (btn, list, open) => { list.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+country.addEventListener('click', () => openList(country, clist, clist.hidden));
+clist.addEventListener('click', e => {
+  const li = e.target.closest('li[role=option]'); if (!li || li.getAttribute('aria-disabled') === 'true') return;
+  country.textContent = li.textContent; openList(country, clist, false); status('Country: ' + li.textContent);
+});
+// Assignee: results arrive after a delay, like a server lookup
+const people = ['Ana Lima', 'Ben Carter', 'Bea Smith', 'Carl Jones'];
+const input = document.getElementById('assignee'), plist = document.getElementById('people');
+let timer;
+input.addEventListener('input', () => {
+  clearTimeout(timer); plist.hidden = true; input.setAttribute('aria-expanded', 'false');
+  const q = input.value.trim().toLowerCase(); if (!q) return;
+  timer = setTimeout(() => {
+    plist.innerHTML = '';
+    people.filter(p => p.toLowerCase().includes(q)).forEach(p => { const li = document.createElement('li'); li.setAttribute('role', 'option'); li.textContent = p; plist.appendChild(li); });
+    plist.hidden = plist.children.length === 0; input.setAttribute('aria-expanded', String(!plist.hidden));
+  }, 400);
+});
+plist.addEventListener('mousedown', e => {
+  const li = e.target.closest('li'); if (!li) return;
+  e.preventDefault(); input.value = li.textContent; plist.hidden = true; input.setAttribute('aria-expanded', 'false'); status('Assignee: ' + li.textContent);
+});
+// Ticket status: a menu appended to <body>, not linked by aria-controls
+const sb = document.getElementById('statusBtn');
+sb.addEventListener('click', () => {
+  let m = document.getElementById('statusMenu');
+  if (m) { m.remove(); return; }
+  m = document.createElement('div'); m.id = 'statusMenu'; m.setAttribute('role', 'menu');
+  ['New', 'In progress', 'Closed'].forEach(s => { const d = document.createElement('div'); d.setAttribute('role', 'menuitemradio'); d.textContent = s; m.appendChild(d); });
+  const r = sb.getBoundingClientRect(); m.style.left = (r.left + scrollX) + 'px'; m.style.top = (r.bottom + scrollY) + 'px';
+  document.body.appendChild(m);
+  m.addEventListener('click', e => { const d = e.target.closest('[role=menuitemradio]'); if (!d) return; sb.textContent = 'Status: ' + d.textContent; m.remove(); status('Ticket status: ' + d.textContent); });
+});
+document.getElementById('prio').addEventListener('change', e => status('Priority: ' + e.target.value));
+</script>
+</body></html>

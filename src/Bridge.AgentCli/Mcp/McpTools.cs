@@ -87,6 +87,8 @@ public static class McpTools
             With(new JsonObject { ["target"] = TargetSchema("Element to click.") }, true), ["target"], false),
         new("fill", "Fill field", "Type a value into a field (replaces its content). Medium risk: usually needs approval unless the operator allowed all fields on this page.",
             With(new JsonObject { ["target"] = TargetSchema("Field to fill."), ["value"] = S("string", "Text to type.") }, true), ["target", "value"], false),
+        new("choose", "Choose in dropdown", "Pick an option in a custom dropdown (type-ahead box, picker, menu built from divs): opens it, types to filter if it's a text box, clicks the option whose text matches, and reports what the control shows (verified). Use select for a plain <select>. Medium risk, like fill.",
+            With(new JsonObject { ["target"] = TargetSchema("The dropdown (combobox, button or input that opens the list)."), ["value"] = S("string", "The option's visible text.") }, true), ["target", "value"], false),
         new("select", "Select option", "Choose option(s) in a select/listbox.",
             With(new JsonObject { ["target"] = TargetSchema("The select element."), ["values"] = StrList("Option values or labels.") }, true), ["target", "values"], false),
         new("key", "Press key", "Press a key, e.g. Enter, Tab, Escape, optionally on a target with modifiers.",

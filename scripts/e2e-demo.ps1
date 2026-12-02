@@ -493,6 +493,29 @@ try {
         $ok
     }
 
+    Step "Choose: custom dropdowns (div list, type-ahead with late results, menu at the end of the page, plain select); 'all fields on this page' covers them; no guessing between options" {
+        $nav = Start-BridgeAsync @("navigate", "$Site/dropdowns.html", "--wait", "30"); Approve-IfAsked; Wait-Bridge $nav | Out-Null
+        $h = Start-BridgeAsync @("choose", "--role", "combobox", "--name", "Country", "--value", "New Zealand", "--wait", "60")
+        Invoke-Ui "ApproveYesPage" 20; $c = Wait-Bridge $h   # also allows the other fields on this page
+        $country = $c.Exit -eq 0 -and $c.Json.result.data.verified -eq $true -and (Bridge @("snapshot")).Json.result.text -match "Country: New Zealand"
+        $a = Bridge @("choose", "--label", "Assignee", "--value", "Ben", "--wait", "30")   # starts-with match, results arrive late
+        $assignee = $a.Exit -eq 0 -and $a.Json.result.data.chosen -eq "Ben Carter" -and $a.Json.result.data.verified -eq $true
+        $m = Bridge @("choose", "--role", "button", "--name", "Ticket status", "--value", "In progress", "--wait", "30")
+        $menu = $m.Exit -eq 0 -and (Bridge @("snapshot")).Json.result.text -match "Ticket status: In progress"
+        $p = Bridge @("choose", "--label", "Priority", "--value", "High", "--wait", "30")
+        $native = $p.Exit -eq 0 -and (Bridge @("snapshot")).Json.result.text -match "Priority: High"
+        $amb = Bridge @("choose", "--role", "combobox", "--name", "Country", "--value", "Aus", "--wait", "30")
+        $ambiguous = $amb.Json.error.code -eq "AMBIGUOUS_TARGET" -and $amb.Raw -match "Australia" -and $amb.Raw -match "Austria"
+        $none = Bridge @("choose", "--role", "combobox", "--name", "Country", "--value", "Mars", "--wait", "30")
+        $notFound = $none.Json.error.code -eq "ELEMENT_NOT_FOUND" -and $none.Raw -match "Canada"
+        $dis = Bridge @("choose", "--role", "combobox", "--name", "Country", "--value", "Antarctica", "--wait", "30")
+        $disabled = $dis.Json.error.code -eq "ELEMENT_NOT_INTERACTABLE"
+        $unchanged = (Bridge @("snapshot")).Json.result.text -match "New Zealand"
+        $all = $country -and $assignee -and $menu -and $native -and $ambiguous -and $notFound -and $disabled -and $unchanged
+        if (-not $all) { Write-Host "    country=$country assignee=$assignee menu=$menu native=$native amb=$ambiguous none=$notFound disabled=$disabled unchanged=$unchanged $($c.Raw) $($a.Raw) $($m.Raw) $($amb.Raw) $($none.Raw) $($dis.Raw)" }
+        $all
+    }
+
     Step "Download asks the operator; declining saves nothing" {
         $tabs = @((Bridge @("tabs")).Json.result); $first = $tabs[0].tabId
         Bridge @("navigate", "$Site/download.html", "--tab", $first, "--wait", "10") | Out-Null

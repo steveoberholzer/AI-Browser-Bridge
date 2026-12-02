@@ -111,7 +111,8 @@
           "rightClick",
           "drag",
           "upload",
-          "dialog"
+          "dialog",
+          "choose"
         ]
       },
       "ElementTarget": {
@@ -201,7 +202,8 @@
             "type": "string"
           },
           "value": {
-            "type": "string"
+            "type": "string",
+            "description": "choose: the option's visible text."
           },
           "values": {
             "type": "array",

@@ -388,6 +388,63 @@
     return { ok: true, x1: pa.x, y1: pa.y, x2: pb.x, y2: pb.y };
   }
 
+  // ---- custom dropdowns (comboboxes, listboxes, menus built from divs)
+  const OPTION_SEL = '[role=option],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=treeitem],[role=listbox] li';
+
+  function chooseInfo(ref, gen) {
+    const r = elementByRef(ref, gen); if (r.error) return r;
+    const el = r.el;
+    const tag = el.tagName;
+    const editable = (tag === 'INPUT' && !/^(button|submit|checkbox|radio|file|hidden|image|reset)$/i.test(el.type)) || tag === 'TEXTAREA' || el.isContentEditable;
+    const holder = el.closest('[role=combobox]') || el;
+    const expanded = (el.getAttribute('aria-expanded') || holder.getAttribute('aria-expanded')) === 'true';
+    let shown;
+    if (tag === 'SELECT') shown = Array.from(el.selectedOptions).map(o => o.label || o.text).join(', ');
+    else if (editable && !el.isContentEditable) shown = el.value;
+    else shown = el.innerText || el.textContent || '';
+    // Many widgets show the choice next to the input (react-select, chips): include the surrounding control's text.
+    const box = holder !== el ? holder : (el.parentElement && el.parentElement.closest('[class*=select],[class*=combo],[class*=dropdown],[class*=picker]'));
+    const around = box ? (box.innerText || '') : '';
+    return { ok: true, editable: !!editable, expanded: expanded, native: tag === 'SELECT', shown: clean(shown, 300) || '', around: clean(around, 300) || '' };
+  }
+
+  // The popup a control owns (aria-controls / aria-owns on it or inside it), if it's showing.
+  function ownedPopup(el) {
+    const ids = [];
+    for (const n of [el, el.closest('[role=combobox]'), ...el.querySelectorAll('[aria-controls],[aria-owns]')]) {
+      if (!n) continue;
+      for (const a of ['aria-controls', 'aria-owns']) (n.getAttribute(a) || '').split(/\s+/).filter(Boolean).forEach(i => ids.push(i));
+    }
+    const root = rootOf(el);
+    for (const id of ids) { const p = root.getElementById(id) || document.getElementById(id); if (p && isVisible(p)) return p; }
+    return null;
+  }
+
+  function findOption(ref, gen, text) {
+    const r = elementByRef(ref, gen); if (r.error) return r;
+    const want = String(text).replace(/\s+/g, ' ').trim().toLowerCase();
+    const popup = ownedPopup(r.el);
+    let list = [];
+    if (popup) list = Array.from(popup.querySelectorAll(OPTION_SEL));
+    if (list.length === 0) {
+      walk(document, { frame: null, frameUrl: null, shadow: false, offset: { x: 0, y: 0 } }, el => { if (el.matches && el.matches(OPTION_SEL)) list.push(el); }, []);
+      list = list.filter(o => o.ownerDocument === document);
+    }
+    list = list.filter(o => o !== r.el && !r.el.contains(o) && isVisible(o));
+    const named = list.map(o => ({ el: o, name: (accessibleName(o) || '').replace(/\s+/g, ' ').trim() }));
+    const visible = named.map(o => o.name).filter(Boolean).slice(0, 40);
+    if (named.length === 0) return { ok: true, found: false, options: [] };
+    let hits = named.filter(o => o.name.toLowerCase() === want);
+    if (hits.length === 0) hits = named.filter(o => o.name.toLowerCase().startsWith(want));
+    if (hits.length === 0) hits = named.filter(o => o.name.toLowerCase().includes(want));
+    if (hits.length === 0) return { ok: true, found: false, options: visible };
+    const distinct = new Set(hits.map(h => h.name.toLowerCase()));
+    if (distinct.size > 1) return { error: 'AMBIGUOUS_TARGET', message: 'Several options match ' + JSON.stringify(text) + ': ' + hits.slice(0, 10).map(h => JSON.stringify(h.name)).join(', ') + '. Give the full option text.', options: visible };
+    const o = hits[0].el;
+    if (o.getAttribute('aria-disabled') === 'true' || o.disabled) return { error: 'ELEMENT_NOT_INTERACTABLE', message: 'The option ' + JSON.stringify(hits[0].name) + ' is disabled.' };
+    return { ok: true, found: true, ref: refFor(o), name: hits[0].name, options: visible };
+  }
+
   // Where the target (and drop target) are in the viewport, for the approval card's picture. Never scrolls or changes the page.
   function previewRects(ref1, ref2, gen) {
     const boxes = [];
@@ -739,7 +796,7 @@
 
   const api = Object.freeze({
     version: 1,
-    setGeneration, snapshot, resolve, prepareClick, dragPoints, previewRects, tables, domClick, focusAndClear, setValue, commit, select, focus, scroll, inspect, sanitisedHtml, waitState,
+    setGeneration, snapshot, resolve, prepareClick, dragPoints, previewRects, tables, chooseInfo, findOption, domClick, focusAndClear, setValue, commit, select, focus, scroll, inspect, sanitisedHtml, waitState,
     announce, frameRect, frameHit,
     setRecording: on => { recording = !!on; return recording; },
     isRecording: () => recording,

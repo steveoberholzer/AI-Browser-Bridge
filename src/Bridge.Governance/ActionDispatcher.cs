@@ -289,7 +289,7 @@ public sealed class ActionDispatcher : IDisposable
 
     private static string ImpactFor(ActionRecord r, PolicyDecision d) => r.Request.Type switch
     {
-        ActionType.Fill or ActionType.Select => "Changes a form value. The page may autosave or validate immediately.",
+        ActionType.Fill or ActionType.Select or ActionType.Choose => "Changes a form value. The page may autosave or validate immediately.",
         ActionType.Navigate => $"Loads {Redactor.RedactUrl(r.Request.Url)}. Navigation can trigger server-side actions.",
         ActionType.Click => $"Activates {r.ResolvedTarget?.Role ?? r.ResolvedTarget?.Tag} '{Redactor.Truncate(r.ResolvedTarget?.Name, 80)}'. {d.Reason}.",
         ActionType.Key => $"Sends key {r.Request.Key} to the page.",
@@ -318,7 +318,7 @@ public sealed class ActionDispatcher : IDisposable
     }
 
     public static bool CanGrantPage(ActionType type, RiskLevel risk, bool sensitive) =>
-        type is ActionType.Fill or ActionType.Select && risk < RiskLevel.Unknown && !sensitive;
+        type is ActionType.Fill or ActionType.Select or ActionType.Choose && risk < RiskLevel.Unknown && !sensitive;
 
     /// <summary>
     /// "All form fields on this page": fill/select on any non-sensitive field, same agent, task, profile, origin, tab and
@@ -332,14 +332,14 @@ public sealed class ActionDispatcher : IDisposable
         var rule = new PolicyRule
         {
             Id = Ids.New("rule"), Name = $"Form fields on this page (approval {approval.Id})", Effect = PolicyEffect.Allow, Scope = RuleScope.Batch,
-            ActionTypes = [ActionType.Fill, ActionType.Select], OriginPattern = approval.Binding.Origin is { Length: > 0 } origin ? origin : null,
+            ActionTypes = [ActionType.Fill, ActionType.Select, ActionType.Choose], OriginPattern = approval.Binding.Origin is { Length: > 0 } origin ? origin : null,
             ProfileIds = [approval.Binding.ProfileId], AgentId = record.AgentId, TaskId = record.Request.TaskId,
             TabId = approval.Binding.TabId, DocumentGeneration = approval.Binding.DocumentGeneration, ExcludeSensitive = true,
             MaxRisk = record.Risk, ExpiresUtc = _clock.UtcNow + o.BatchDuration, CreatedUtc = _clock.UtcNow, CreatedBy = approval.DecidedBy ?? "operator",
         };
         _rules.AddEphemeral(rule);
         _ = _audit.WriteAsync("policy", "grant.created", agentId: record.AgentId, operatorIdentity: approval.DecidedBy, approvalRef: approval.Id,
-            details: $"rule={rule.Id}; scope=Page; types=Fill,Select; origin={rule.OriginPattern}; tab={rule.TabId}; generation={rule.DocumentGeneration}; maxRisk={rule.MaxRisk}; expires={rule.ExpiresUtc:u}");
+            details: $"rule={rule.Id}; scope=Page; types=Fill,Select,Choose; origin={rule.OriginPattern}; tab={rule.TabId}; generation={rule.DocumentGeneration}; maxRisk={rule.MaxRisk}; expires={rule.ExpiresUtc:u}");
         return rule;
     }
 
@@ -798,6 +798,7 @@ public sealed class ActionDispatcher : IDisposable
         {
             ActionType.Fill => $"Type \"{value}\" into {DescribeTarget(r)}",
             ActionType.Select => $"Select \"{value ?? string.Join(", ", req.Values ?? [])}\" in {DescribeTarget(r)}",
+            ActionType.Choose => $"Choose \"{value}\" in {DescribeTarget(r)}",
             ActionType.Click => $"Click {DescribeTarget(r)}",
             ActionType.Navigate => $"Navigate to {Redactor.RedactUrl(req.Url)}",
             ActionType.Hover => $"Hover over {DescribeTarget(r)}",

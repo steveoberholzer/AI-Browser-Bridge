@@ -110,7 +110,7 @@ public static class SessionReport
         return r.Type switch
         {
             ActionType.Fill => $"Type \"{r.Value}\" into {target}",
-            ActionType.Select => $"Choose \"{r.Value ?? string.Join(", ", r.Values ?? [])}\" in {target}",
+            ActionType.Select or ActionType.Choose => $"Choose \"{r.Value ?? string.Join(", ", r.Values ?? [])}\" in {target}",
             ActionType.Click => $"Click {target}",
             ActionType.Key => $"Press {r.Key}" + (target == "the page" ? "" : $" in {target}"),
             ActionType.Navigate => $"Go to {r.Url}",

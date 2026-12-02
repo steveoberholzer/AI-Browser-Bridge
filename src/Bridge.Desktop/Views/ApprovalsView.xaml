@@ -93,7 +93,7 @@
                 </StackPanel>
                 <TextBlock Style="{StaticResource Subtle}" TextWrapping="Wrap" Text="Batch/Task grants cover only the same action type on the same origin and the same control name, for a bounded count and time." />
                 <TextBlock Style="{StaticResource Subtle}" TextWrapping="Wrap" Visibility="{Binding CanAllowPage, Converter={StaticResource BoolToVis}}"
-                           Text="'Yes to all fields on this page' also covers other fields on this page (not clicks, not secrets) for 10 minutes, until the page changes." />
+                           Text="'Yes to all fields on this page' also covers other fields and dropdowns on this page (not clicks, not secrets) for 10 minutes, until the page changes." />
                 <TextBox Text="{Binding DenyReason, UpdateSourceTrigger=PropertyChanged}" ToolTip="Optional reason shown to the agent if you say No" AutomationProperties.Name="Reason for denial (optional)" />
                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                   <Button Content="Yes, proceed" Style="{StaticResource Primary}" Command="{Binding YesCommand}" AutomationProperties.AutomationId="ApproveYes" />
