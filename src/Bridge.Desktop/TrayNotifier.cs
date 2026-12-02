@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using Forms = System.Windows.Forms;
@@ -60,7 +60,8 @@ internal sealed class TrayNotifier : IDisposable
 
     private void ShowWindow()
     {
-        if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
+        if (_window is MainWindow main) main.RestoreFromMinimized();
+        else if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
         _window.Show();
         _window.Activate();
     }

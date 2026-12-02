@@ -106,6 +106,7 @@ public static class Program
                 "proposal-status" => await cli.Get($"/knowledge/proposals/{Id(args)}"),
                 "recordings" => await cli.Get("/recordings"),
                 "recording-get" => await cli.Get($"/recordings/{Id(args)}"),
+                "replay" => await cli.Replay(),
                 "events" => await cli.Events(),
                 _ => throw new UsageException($"Unknown command '{argv[0]}'. Run 'bridge help'."),
             };
@@ -178,6 +179,9 @@ public static class Program
           bridge tables [--tab <id>] [--max-rows 100] [--index n]   tables and grids as rows of text (untrusted content)
           bridge screenshot [--tab <id>] --out <file.png>
           bridge recordings | recording-get <id>
+          bridge replay <recordingId> [--inputs "Field=value;Other field=value"] [--inputs-file f.json] [--from N] [--dry-run]
+                                runs a recording again step by step; each step is a normal action, approved as usual.
+                                Sign-in and secret values are left to the operator, who answers 'done' in the app.
           bridge knowledge-search <query> [--application a] [--tags t1,t2] [--include-drafts]
           bridge knowledge-get <procedureId> [--version n]
         Tasks (required before any action):
@@ -225,7 +229,7 @@ public sealed class Args
 {
     private readonly List<string> _positional = [];
     private readonly Dictionary<string, string?> _options = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> Flags = ["gone", "cancelled", "include-drafts", "value-stdin", "no-wait"];
+    private static readonly HashSet<string> Flags = ["gone", "cancelled", "include-drafts", "value-stdin", "no-wait", "dry-run"];
 
     public Args(string[] argv)
     {
@@ -503,15 +507,137 @@ internal sealed class Cli
 
     private async Task<int> WaitForAction(string id, HttpStatusCode code, JsonNode? body)
     {
-        var waitSeconds = WaitSeconds();
-        var deadline = DateTime.UtcNow.AddSeconds(waitSeconds);
+        (code, body) = await PollAction(id, code, body);
+        return Emit(code, body);
+    }
+
+    private async Task<(HttpStatusCode, JsonNode?)> PollAction(string id, HttpStatusCode code, JsonNode? body)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(WaitSeconds());
         while (DateTime.UtcNow < deadline)
         {
             await Task.Delay(1000);
             (code, body) = await Send(HttpMethod.Get, $"/actions/{Uri.EscapeDataString(id)}");
             if (body?["status"]?.GetValue<string>() is not ("pendingApproval" or "awaitingOperator" or "executing")) break;
         }
-        return Emit(code, body);
+        return (code, body);
+    }
+
+    /// <summary>
+    /// Replays a recording step by step. Each action step is submitted as an ordinary action (the operator approves it
+    /// as usual); operator steps are asked in the app and the replay waits for "done". Stops at the first step that
+    /// doesn't complete and says how to resume.
+    /// </summary>
+    public async Task<int> Replay()
+    {
+        var id = _a.Positional(0) ?? _a.Opt("id") ?? throw new UsageException("replay <recordingId> [--inputs \"Field=value;Other field=value\"] [--inputs-file f.json] [--from N] [--dry-run]");
+        var inputs = new JsonObject();
+        if (_a.Opt("inputs-file") is { } file)
+            foreach (var (k, v) in ReadJson(file)) inputs[k] = v is JsonValue jv && jv.TryGetValue<string>(out var str) ? str : v?.ToJsonString();
+        if (_a.Opt("inputs") is { } list)
+            foreach (var pair in list.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var eq = pair.IndexOf('=');
+                if (eq <= 0) throw new UsageException($"--inputs takes \"Field=value;Other field=value\"; '{pair}' has no field name.");
+                inputs[pair[..eq].Trim()] = pair[(eq + 1)..];
+            }
+        var (c, b) = await Send(HttpMethod.Post, $"/recordings/{Uri.EscapeDataString(id)}/replay-plan", new JsonObject { ["inputs"] = inputs });
+        if (b?["status"]?.GetValue<string>() != "completed" || _a.Flag("dry-run")) return Emit(c, b);
+        var plan = b["result"]!;
+        if (plan["unknownInputs"] is JsonArray { Count: > 0 } unknown)
+            throw new UsageException($"These inputs match no recorded field: {string.Join(", ", unknown)}. See the field names with: bridge replay {id} --dry-run");
+        var name = plan["name"]?.GetValue<string>() ?? id;
+        var steps = (plan["steps"] as JsonArray ?? []).Select(s => s!).ToList();
+        if (steps.Count == 0) throw new UsageException("This recording has no steps that can be replayed.");
+        var from = _a.Int("from") ?? 1;
+        if (from < 1 || from > steps.Count) throw new UsageException($"--from must be between 1 and {steps.Count}.");
+
+        var task = _a.Opt("task") ?? TokenStore.CurrentTask;
+        var ownTask = false;
+        if (task is null)
+        {
+            var (tc, tb) = await Send(HttpMethod.Post, "/tasks", new JsonObject { ["goal"] = Truncate($"Replay the recording '{name}'", 300) });
+            task = tb?["result"]?["id"]?.GetValue<string>();
+            if (task is null) return Emit(tc, tb);
+            ownTask = true;
+        }
+
+        var ran = new JsonArray();
+        async Task<int> Stop(int n, string summary, HttpStatusCode code, JsonNode? body, string reason)
+        {
+            if (ownTask) await Send(HttpMethod.Post, $"/tasks/{Uri.EscapeDataString(task)}/complete", new JsonObject { ["cancelled"] = true, ["summary"] = Truncate($"Replay stopped at step {n}: {reason}", 1000) });
+            var outBody = body is JsonObject o ? (JsonObject)o.DeepClone() : new JsonObject { ["status"] = "failed" };
+            outBody["replay"] = new JsonObject
+            {
+                ["recordingId"] = id, ["stoppedAt"] = n, ["step"] = summary, ["reason"] = reason, ["ran"] = ran.DeepClone(),
+                ["resume"] = $"bridge replay {id} --from {n}" + (inputs.Count > 0 ? " (with the same --inputs)" : ""),
+            };
+            Console.Error.WriteLine($"Replay stopped at step {n}: {reason}");
+            return Emit(code, outBody);
+        }
+
+        var operatorWait = _a.Int("operator-wait") ?? 900;
+        foreach (var step in steps)
+        {
+            var n = step["number"]!.GetValue<int>();
+            if (n < from) continue;
+            var summary = step["summary"]?.GetValue<string>() ?? "";
+            var note = step["note"]?.GetValue<string>();
+            Console.Error.WriteLine($"Step {n}/{steps.Count}: {summary}" + (note is null ? "" : $"  ({note})"));
+            if (step["kind"]?.GetValue<string>() == "operator")
+            {
+                var text = $"Replay of '{name}', step {n} of {steps.Count}: {summary}" + (note is null ? "" : $" Note: {note}") +
+                           " Answer 'done' when you've done it, or 'stop' to end the replay.";
+                var (qc, qb) = await Send(HttpMethod.Post, "/operator/questions", new JsonObject
+                {
+                    ["text"] = Truncate(text, 2000), ["kind"] = "question", ["taskId"] = task, ["timeoutSeconds"] = operatorWait,
+                });
+                var qid = qb?["result"]?["id"]?.GetValue<string>();
+                if (qid is null) return await Stop(n, summary, qc, qb, "the question to the operator couldn't be asked");
+                Console.Error.WriteLine("Waiting for the operator to do this step and answer in the AI Browser Bridge window...");
+                var deadline = DateTime.UtcNow.AddSeconds(operatorWait + 5);
+                string? state = "open";
+                while (state == "open" && DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(1500);
+                    (qc, qb) = await Send(HttpMethod.Get, $"/operator/questions/{qid}");
+                    state = qb?["result"]?["state"]?.GetValue<string>();
+                }
+                var answer = qb?["result"]?["answer"]?.GetValue<string>()?.Trim() ?? "";
+                if (state != "answered" || answer.StartsWith("stop", StringComparison.OrdinalIgnoreCase) || answer.StartsWith("no", StringComparison.OrdinalIgnoreCase))
+                    return await Stop(n, summary, qc, new JsonObject
+                    {
+                        ["status"] = "cancelled",
+                        ["error"] = new JsonObject { ["code"] = "REPLAY_STOPPED", ["message"] = $"The operator didn't confirm this step (state: {state}; answer: '{Truncate(answer, 100)}')." },
+                    }, "the operator didn't confirm it");
+                ran.Add(n);
+                continue;
+            }
+            var fields = (JsonObject)step["action"]!.DeepClone();
+            fields["taskId"] = task;
+            fields["tabId"] = _a.Opt("tab");
+            fields["intent"] = Truncate($"Replay '{name}' step {n}/{steps.Count}: {summary}", 500);
+            var (ac, ab) = await Send(HttpMethod.Post, "/actions", fields, headers: new() { ["Idempotency-Key"] = Guid.NewGuid().ToString("N") });
+            if (ab?["actionId"]?.GetValue<string>() is { } actionId && ab["status"]?.GetValue<string>() is "pendingApproval" or "awaitingOperator" or "executing")
+            {
+                if (ab["status"]?.GetValue<string>() == "pendingApproval") Console.Error.WriteLine($"Waiting for operator approval of {actionId}...");
+                (ac, ab) = await PollAction(actionId, ac, ab);
+            }
+            if (ab?["status"]?.GetValue<string>() != "completed")
+                return await Stop(n, summary, ac, ab, ab?["error"]?["message"]?.GetValue<string>() ?? ab?["status"]?.GetValue<string>() ?? "the action didn't complete");
+            ran.Add(n);
+        }
+
+        if (ownTask) await Send(HttpMethod.Post, $"/tasks/{Uri.EscapeDataString(task)}/complete", new JsonObject { ["summary"] = Truncate($"Replayed '{name}': {ran.Count} steps.", 1000) });
+        return Emit(HttpStatusCode.OK, new JsonObject
+        {
+            ["status"] = "completed",
+            ["result"] = new JsonObject
+            {
+                ["recordingId"] = id, ["name"] = name, ["steps"] = steps.Count, ["ran"] = ran, ["taskId"] = task,
+                ["verify"] = "Check the outcome with a snapshot: replay repeats the steps, it doesn't confirm the result.",
+            },
+        });
     }
 
     public async Task<int> ActionStatus()

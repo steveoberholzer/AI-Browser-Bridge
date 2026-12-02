@@ -96,6 +96,19 @@ bridge task-complete --summary "Created Grace Hopper; verified on the contacts l
 timeline. Turn it into a parameterised procedure (see `samples/knowledge/proposal-example.json`) and submit it with
 `bridge knowledge-propose --file proposal.json`. The operator reviews it. Your proposal never becomes approved by itself.
 
+### Replaying a recording
+
+To repeat a recorded task, run `bridge replay <recordingId> --dry-run` to see the steps and the recorded field values
+(inputs), then `bridge replay <recordingId> --inputs "Last name=Byron;First name=Ada"`.
+- Each step is submitted as an ordinary action under a task. It's approved like any other: a recording is not permission.
+- Sign-in, passwords and other values that weren't recorded are operator steps. The operator does them and answers
+  "done" in the app; never ask for or type those values yourself.
+- An input name that matches no recorded field is refused (no silent typos).
+- Replay stops at the first step that doesn't complete and prints `bridge replay <id> --from <n>` to resume. Check with
+  a snapshot before resuming: the page may have changed.
+- Replay repeats the steps; it doesn't confirm the outcome. Verify the result as you would for any task.
+MCP: `replay_plan`, then `replay_step` for each action step in order, and `ask` for operator steps.
+
 ### Permissions for the agent host
 
 - **Claude Code:** allow `Bash(bridge:*)` (see [CLAUDE.md](CLAUDE.md)). Don't allow broad shell access on machines

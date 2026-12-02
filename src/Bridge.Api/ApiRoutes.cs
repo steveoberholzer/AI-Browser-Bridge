@@ -357,6 +357,18 @@ public static class ApiRoutes
             });
         });
 
+        // Replay: the recording as steps. Read-only: running a step is an ordinary action, approved like any other.
+        app.MapPost(P + "/recordings/{id}/replay-plan", async (HttpContext ctx, string id) =>
+        {
+            ctx.RequireScope(AgentScopes.RecordingsRead);
+            var body = ctx.Request.ContentLength is > 0 ? await ReadBody<ReplayPlanBody>(ctx) : new ReplayPlanBody();
+            if (body.Inputs is { Count: > 100 } || body.Inputs?.Any(kv => kv.Key.Length > 200 || (kv.Value?.Length ?? 0) > 5000) == true)
+                throw new BridgeException(ErrorCodes.InvalidRequest, "Too many or too long inputs (max 100; names 200 chars, values 5000).", 400);
+            var plan = await s.Recordings.PlanReplayAsync(id, body.Inputs, ctx.Timeout())
+                       ?? throw new BridgeException(ErrorCodes.NotFound, "Recording not found or not shared with agents.", 404);
+            await ApiResults.Ok(ctx, plan);
+        });
+
         // ---------- knowledge
         app.MapGet(P + "/knowledge/search", async (HttpContext ctx, string? q, string? application, string? tags, bool? includeDrafts, int? limit) =>
         {
@@ -487,6 +499,7 @@ public static class ApiRoutes
     }
 
     private sealed record PairingRequestBody(string? AgentName, IReadOnlyList<string>? Scopes, string? PollSecretHash);
+    private sealed record ReplayPlanBody(Dictionary<string, string>? Inputs = null);
     private sealed record CreateTabBody(string? Url = null, string? TaskId = null, string? Intent = null, string? IdempotencyKey = null);
     private sealed record TaskBody(string? Goal, IReadOnlyList<string>? Origins, IReadOnlyList<ActionType>? ActionTypes);
     private sealed record CompleteTaskBody(string? Summary = null, bool? Cancelled = null);

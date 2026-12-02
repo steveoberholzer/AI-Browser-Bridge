@@ -166,6 +166,12 @@ public sealed class HelpWindow : Window
             "It turns the steps into a parameterised procedure and submits it (knowledge_propose). A proposal never becomes approved by itself.",
             "The proposal arrives in the Knowledge tab. Click Accept → review, check the steps, then Approve, or Reject it.",
             "Approved procedures are offered to agents through knowledge_search and knowledge_get. You can Deprecate a procedure, Roll back to an earlier version, or Diff versions."),
+        H2("Replaying a recording"),
+        Bullets(
+            "An agent can run a shared recording again, with different values (bridge replay, or replay_plan and replay_step over MCP).",
+            "Each step comes to you as a normal approval card. A recording is not permission.",
+            "Steps that weren't recorded (signing in, passwords, codes) come to you as a question in Chat: do the step yourself in the browser, then answer done (or stop to end the replay).",
+            "Replay stops at the first step that fails, and the agent can resume from that step."),
         H2("Good to know"),
         Bullets(
             "A procedure is guidance on how to do something, not permission: every action an agent takes while following it still goes through your approvals and policy.",

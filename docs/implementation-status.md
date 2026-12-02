@@ -23,10 +23,10 @@ Things that weren't tested are listed as such.
 
 | Project | Passed | Failed | What it covers |
 |---|---|---|---|
-| Bridge.UnitTests | **120** | 0 | choose (risk, Trusted, Read Only, page grant, validator), Page dialogs (blocking, risk per kind, Read Only dismiss, answer bound to its dialog, no grant widening, validator, hash), approval preview attached but never serialised, Pointer actions (hover/right-click/double-click/drag risk, Read Only, no grant widening, upload approval in Trusted, file-swap refusal, upload folder checks, validator, hash binding), Session report (a real task: allowed, approved and declined actions, a question, agent text encoded, audit check; decision classification), closing a tab (risk by who opened it, Read Only, task required), policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, page grants (other fields yes; secrets, clicks, a new page, stop and expiry no; queued requests approved), profile templates, frame snapshot merging, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions (rendered markdown follows status), rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
-| Bridge.IntegrationTests | **52** | 0 | Tables endpoint; 409 DIALOG_OPEN while a dialog is open, dialog in tabs; MCP server over real pipes (pointer tools listed, upload needs full paths, drag held for approval; close_tab: needs a tab, closes an agent-opened tab without approval, holds the operator's tab; protocol negotiation, tool schemas, no approve/mode/lease/script tools, pending then approved, denial, pairing without exposing the token, bridge not running). Real Kestrel host: public vs authenticated routes, every route rejects unauthenticated calls, bad Host, CORS preflight refused, malformed and unknown JSON, oversized body, loopback-only listener, missing scope, rate limit, pairing returns the token once, safe read, blocked then approved delete, denials, privileged script, stale generation and locator, cross-agent isolation, parallel requests serialised, audit failure 503, emergency stop over HTTP, idempotency header, screenshot, question round trip, proposals need review, recording visibility, SSE with `Last-Event-ID` replay, OpenAPI contract (every mapped route is documented) |
+| Bridge.UnitTests | **125** | 0 | replay planner, choose (risk, Trusted, Read Only, page grant, validator), Page dialogs (blocking, risk per kind, Read Only dismiss, answer bound to its dialog, no grant widening, validator, hash), approval preview attached but never serialised, Pointer actions (hover/right-click/double-click/drag risk, Read Only, no grant widening, upload approval in Trusted, file-swap refusal, upload folder checks, validator, hash binding), Session report (a real task: allowed, approved and declined actions, a question, agent text encoded, audit check; decision classification), closing a tab (risk by who opened it, Read Only, task required), policy precedence and evaluation order, unknown risk, PROD escalation, page hints can only raise risk, GET action-like URLs, lease expiry on the monotonic clock (`ManualClock`), lease scoping, typed confirmation, approval binding and invalidation (page, profile, payload change), cancellation when the page changes, expiry, idempotency (including parallel calls), stale refs and generations, audit fail-closed, stop/dispatch races, in-flight `OUTCOME_UNKNOWN`, batch grants, page grants (other fields yes; secrets, clicks, a new page, stop and expiry no; queued requests approved), profile templates, frame snapshot merging, privileged script gating, discussion doesn't execute, redaction, recording sanitisation and dedupe, knowledge version transitions (rendered markdown follows status), rollback, diff, pack round trip, tamper rejection, policy injection, the shipped sample pack and policy examples, audit hash chain, pairing, operator channel |
+| Bridge.IntegrationTests | **53** | 0 | Replay plan (shared and stopped only, inputs applied); tables endpoint; 409 DIALOG_OPEN while a dialog is open, dialog in tabs; MCP server over real pipes (pointer tools listed, upload needs full paths, drag held for approval; close_tab: needs a tab, closes an agent-opened tab without approval, holds the operator's tab; protocol negotiation, tool schemas, no approve/mode/lease/script tools, pending then approved, denial, pairing without exposing the token, bridge not running). Real Kestrel host: public vs authenticated routes, every route rejects unauthenticated calls, bad Host, CORS preflight refused, malformed and unknown JSON, oversized body, loopback-only listener, missing scope, rate limit, pairing returns the token once, safe read, blocked then approved delete, denials, privileged script, stale generation and locator, cross-agent isolation, parallel requests serialised, audit failure 503, emergency stop over HTTP, idempotency header, screenshot, question round trip, proposals need review, recording visibility, SSE with `Last-Event-ID` replay, OpenAPI contract (every mapped route is documented) |
 | Bridge.UiTests | **40** | 0 | CLI exit code for an action that failed after waiting (HTTP 200, status failed). Help: finding bridge.exe (beside the app, or in a source checkout) and the docs folder; the Codex TOML and Claude Code command snippets (quoting and escaping). The real WPF window's stop shortcuts are bound. Approval card Yes/No/Chat → back to decision. Cancellation. Expiry. Typed confirmation for a critical PROD delete. Emergency stop and resume. Unrestricted can't be picked as a mode. Lease warning acknowledgement and `UNRESTRICTED` typed confirmation. Red banner and countdown. Restore Safety Gates. Lease expiry. Restart safe mode (new runtime on the same database: Supervised, unconfirmed, no leases, pairing kept). Download/permission prompt defaults to No. Org restrictions load from the documented path and fail closed. Network log: blocked requests logged once, out-of-process frame documents added without duplicates. CLI argument parsing, exit codes, DPAPI token store. |
-| **Total** | **212** | **0** | |
+| **Total** | **218** | **0** | |
 
 One full-suite run had a single failure in the UI test `NetworkLogTests.Request_blocked_in_read_only_is_logged_once_whether_or_not_devtools_reports_it` (code not touched by this change). It passed in 6 isolated reruns and 4 further full UI-suite runs, so it looks timing-sensitive; it hasn't been investigated yet.
 
@@ -34,7 +34,7 @@ One full-suite run had a single failure in the UI test `NetworkLogTests.Request_
 
 This drives the real desktop app, with real WebView2 and the real `bridge` CLI, against the local test site. It uses
 a throw-away data folder, and the operator side is driven through Windows UI Automation. Latest full pass on
-2026-12-01: **44 / 44 steps passed** (2026-12-02), including 7a (page grant), 7b (MCP server), 17a (close tab), 17b–17e (pointer actions), 17f–17h (page dialogs, card preview, tables), 17i (custom dropdowns) and 28a (session report). `-Only <pattern>` runs the setup steps plus the matching steps. Note: steps 21 to 23 send
+2026-12-01: **45 / 45 steps passed** (2026-12-02), including 7a (page grant), 7b (MCP server), 17a (close tab), 17b–17e (pointer actions), 17f–17h (page dialogs, card preview, tables), 17i (custom dropdowns), 19b (replay) and 28a (session report). `-Only <pattern>` runs the setup steps plus the matching steps. Note: steps 21 to 23 send
 synthetic keystrokes, and Windows refuses them ("Access is denied") while a Remote Desktop session is idle or
 locked. Run the script with an active desktop.
 
@@ -72,6 +72,7 @@ locked. Run the script with an active desktop.
 18. A download prompts the operator; declining saves nothing.
 19. Read Only mode: the page's POST is blocked in the browser (403), the server never receives it, and the network log lists it exactly once, flagged blocked.
 19a. Read Only also blocks a POST made inside a **cross-origin frame**, and the log shows both the frame's document and the blocked POST.
+19b. **Replay**: a demonstration on the contact form is replayed with new names: the dry run shows the steps and inputs, a misspelt input is refused, all 6 steps run (5 approval cards, the password step answered "done" in Chat), the new contact is saved, and the password is in neither database.
 20. An operator question is answered in the app and returned to the agent.
 21. Emergency stop with Ctrl+Shift+X rejects actions; Resume returns to Supervised.
 22. **Stop keys work while the operator types inside the web page** (Ctrl+Shift+X and Pause).
@@ -85,7 +86,7 @@ locked. Run the script with an active desktop.
 28. Close and reopen: Supervised, profile unconfirmed, no lease.
 29. A second agent pairs after the restart, retrieves the approved procedure, and can't act without the `browser:act` scope.
 
-(Steps 4 and 6 are two script steps each, and 7a, 7b, 17a–17i, 19a and 28a are their own steps, giving 44 in total.)
+(Steps 4 and 6 are two script steps each, and 7a, 7b, 17a–17i, 19a, 19b and 28a are their own steps, giving 45 in total.)
 
 The definition of done (spec §16) is covered by steps 2, 7, 9, 11, 23–29, plus the UI tests for "changed proposal
 requires fresh approval" and the audit inspection in step 27.
@@ -131,6 +132,7 @@ Live probe against the test site (delayed fetch, autosave POST, Read Only, same-
 
 ## Known gaps
 
+- `Request_blocked_in_read_only_is_logged_once...` (UI tests) depends on a 200 ms merge window and a 400 ms sleep. It failed once on 2026-12-02 while all three test projects ran together, then passed three reruns. A timing flake that predates replay; not yet made robust.
 - Once on 2026-12-02 the UI test run (Bridge.UiTests) stalled for over 10 minutes during a full-suite run; it was stopped, and two reruns (alone and with the whole suite, with a hang detector) passed in seconds. The cause wasn't found.
 
 All of the earlier known gaps were fixed (see the table above). What remains is by design or not yet covered:
@@ -397,6 +399,47 @@ Verified by:
   - a native select;
   - "Aus" refused as ambiguous, "Mars" not found with the options listed, and a disabled option refused;
   - the earlier choice left unchanged.
+
+## Replaying recordings
+
+An agent can run a shared recording again, with different values.
+- **Plan:** `POST /recordings/{id}/replay-plan` (read-only; CLI `bridge replay <id> --dry-run`, MCP `replay_plan`)
+  turns the sanitised events into numbered steps. `ReplayPlanner` (Bridge.Recording) is pure and unit tested.
+  - The page each step happened on comes from the event's URL. Recordings don't capture page loads as events, so the
+    first step opens the page, a page change right after a click or Enter becomes a `wait` for that page (the click
+    causes it), and any other page change becomes a `navigate`.
+  - Element targets come from the fingerprint: test id, then role and name, then label, then CSS path.
+  - Field values become inputs, by field name. A field changed several times keeps its last value, at the place it was
+    first set. Inputs given for a run replace the recorded values; names that match no field are listed in
+    `unknownInputs`, and the CLI and `replay_step` refuse to run with them.
+  - Operator annotations go with the next step as a note. Form submit events are dropped (the click or Enter submits).
+  - Operator steps, never filled in by the bridge: sign-in (auth pause), redacted values (passwords, codes, sensitive
+    areas), steps inside frames, and pages whose address held a secret.
+- **Running it:**
+  - CLI `bridge replay <id> [--inputs "A=1;B=2"] [--inputs-file f.json] [--from N]` starts a task ("Replay the
+    recording '<name>'") unless one is current, and submits each action step as an ordinary action with a "Replay step
+    n/m" intent. Each one is evaluated and approved as usual, so the operator can use the task grant.
+  - Operator steps are asked in Chat ("answer 'done' when you've done it, or 'stop'"); the replay waits up to
+    `--operator-wait` seconds (default 900).
+  - It stops at the first step that doesn't complete, cancels its own task, and returns the step's error plus `replay`
+    (`stoppedAt`, `ran`, `resume`).
+  - MCP `replay_step` rebuilds the plan from the recording on each call, so an agent can't alter the step's request.
+- **Limits:** no conditional logic (a recorded `decision` is shown as a note, not followed), no loops over lists, and
+  checkboxes are replayed as clicks, so a box that's already in the recorded state gets toggled. Replay repeats steps;
+  it doesn't check the outcome.
+
+Verified by:
+- unit tests (5): step order, waits after clicks, inputs and unknown names, operator steps for secrets, sign-in, frames
+  and secret URLs, repeated changes and notes;
+- an API test (shared and stopped only; inputs applied) and the MCP tool list;
+- one E2E step on the real app:
+  - a demonstration recorded on the contact form (first and last name, password, account, Save);
+  - the dry run gives navigate, fill, fill, operator (password), select, click;
+  - a misspelt input name is refused;
+  - the replay with new names runs all 6 steps, with 5 approval cards and the password step answered "done" in Chat,
+    and saves the new contact;
+  - the password isn't in either database.
+- Fixed on the way: `--dry-run` wasn't registered as a CLI flag, so it took the next argument as its value.
 
 ## Unsupported capabilities
 

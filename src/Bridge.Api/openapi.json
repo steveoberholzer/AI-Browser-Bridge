@@ -2152,6 +2152,65 @@
           }
         ]
       }
+    },
+    "/recordings/{id}/replay-plan": {
+      "post": {
+        "summary": "Replay plan: the recording as steps an agent can run again",
+        "description": "Read-only. Turns a stopped recording shared with agents into numbered steps. 'action' steps hold an action request to submit with POST /actions (approved like any other action); 'operator' steps (sign-in, unrecorded or secret values, steps inside frames) are for the operator. Recorded field values are listed as inputs and can be changed for this run by name; names that match no field are returned in unknownInputs.",
+        "tags": [
+          "knowledge"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "inputs": {
+                    "type": "object",
+                    "description": "Field name -> value for this run (max 100).",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing/invalid token"
+          },
+          "403": {
+            "description": "denied or missing scope"
+          },
+          "429": {
+            "description": "rate limited"
+          }
+        }
+      }
     }
   }
 }

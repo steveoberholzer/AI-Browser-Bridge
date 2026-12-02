@@ -79,6 +79,7 @@ action runs if it can't be audited) · `OUTCOME_UNKNOWN` · `INVALID_HOST` · `I
 | `GET/POST /operator/messages` | operator | Messages to and from the operator (you can't post answers or approvals) |
 | `GET /events` | any | Server-Sent Events, filtered to your agent; supports `Last-Event-ID` replay |
 | `GET /recordings` · `GET /recordings/{id}` | recordings:read | Recordings the operator shared, sanitised |
+| `POST /recordings/{id}/replay-plan` | recordings:read | Read-only. Body `{"inputs": {"Field name": "value"}}` (optional, max 100). Returns the recording as numbered `steps`: `kind` `action` (with an `action` request to submit to `POST /actions`, approved like any other) or `operator` (sign-in, unrecorded or secret values, steps inside frames: no request). Also `inputs` (recorded field values: `name`, `recorded`, `value`, `changed`), `unknownInputs`, `notes` (the operator's annotations) and `gaps`. A page change right after a click or Enter becomes a `wait` for that page; any other page change becomes a `navigate`. Targets use the recorded test id, then role and name, then label, then CSS path. |
 | `GET /knowledge/search?q&application&tags&includeDrafts&limit` | knowledge:read | Full-text search of approved procedures (customer-scoped) |
 | `GET /knowledge/{id}?version&includeDrafts` | knowledge:read | One procedure version with rendered markdown |
 | `POST /knowledge/proposals` · `GET /knowledge/proposals/{id}` | knowledge:propose | Propose a new procedure or version; the operator reviews it |

@@ -16,9 +16,19 @@ public partial class MainWindow : Window
     private MainViewModel? _vm;
     private TrayNotifier? _tray;
 
+    // The size to come back to from the taskbar or tray: the window opens maximized, and keeps whatever the operator chose.
+    private WindowState _shownState = WindowState.Maximized;
+
+    /// <summary>Un-minimizes to the state the window had before (maximized or normal), never forcing it to normal.</summary>
+    public void RestoreFromMinimized()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = _shownState;
+    }
+
     public MainWindow()
     {
         InitializeComponent();
+        StateChanged += (_, _) => { if (WindowState != WindowState.Minimized) _shownState = WindowState; };
         FocusAddressCommand = new RelayCommand(() => { AddressBox.Focus(); AddressBox.SelectAll(); });
         HelpCommand = new RelayCommand<object?>(p => ShowHelp(p is string t && Enum.TryParse<HelpTopic>(t, out var topic) ? topic : HelpTopic.GettingStarted));
         HelpButton.Tag = this; // the Help menu binds to HelpCommand through the button's Tag
@@ -132,7 +142,7 @@ public partial class MainWindow : Window
     private void FlashIfInactive()
     {
         if (IsActive) return;
-        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        RestoreFromMinimized();
         Activate(); // Windows normally refuses focus stealing and flashes the taskbar button instead; that is intended
     }
 

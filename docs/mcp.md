@@ -77,7 +77,8 @@ Tools: `status`, `tabs`, `snapshot`, `screenshot`, `html`, `network`, `console`,
 `right_click`, `hover`, `drag` (`target` and `to`), `upload` (`target` and `files`, full paths), `dialog` (`accept`,
 optional `text`), `tables` (`maxRows`, `index`), `choose` (`target`, `value`: custom dropdowns), `fill`, `select`, `key`, `scroll`,
 `wait`, `inspect`, `action_status`, `cancel`, `ask`, `question_status`, `say`, `messages`, `knowledge_search`,
-`knowledge_get`, `knowledge_propose`, `proposal_status`, `recordings`, `recording_get`, `pair`, `pair_status`.
+`knowledge_get`, `knowledge_propose`, `proposal_status`, `recordings`, `recording_get`, `replay_plan` (`recordingId`, `inputs`), `replay_step` (`recordingId`, `step`,
+`inputs`: runs one action step, rebuilt from the recording, as a normal action), `pair`, `pair_status`.
 
 Protocol: JSON-RPC 2.0 over stdio, one message per line. Versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05
 (the client's version is used when supported). Capabilities: tools. Diagnostics go to stderr; stdout carries only

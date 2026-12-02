@@ -116,6 +116,8 @@ public interface IRecordingService
     Task<IReadOnlyList<Recording>> ListAsync(bool agentVisibleOnly, CancellationToken ct = default);
     Task<Recording?> GetAsync(string id, CancellationToken ct = default);
     Task<IReadOnlyList<RecordingEvent>> GetEventsAsync(string id, CancellationToken ct = default);
+    /// <summary>Replay steps for a stopped recording shared with agents; null when there's no such recording.</summary>
+    Task<ReplayPlan?> PlanReplayAsync(string id, IReadOnlyDictionary<string, string>? inputs, CancellationToken ct = default);
     event EventHandler? Changed;
 }
 

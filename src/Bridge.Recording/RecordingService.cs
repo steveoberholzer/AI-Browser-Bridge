@@ -235,4 +235,12 @@ public sealed partial class RecordingService(IRecordingStore store, IClock clock
     public Task<Core.Models.Recording?> GetAsync(string id, CancellationToken ct = default) => store.GetRecordingAsync(id, ct);
 
     public Task<IReadOnlyList<RecordingEvent>> GetEventsAsync(string id, CancellationToken ct = default) => store.GetEventsAsync(id, ct);
+
+    public async Task<ReplayPlan?> PlanReplayAsync(string id, IReadOnlyDictionary<string, string>? inputs, CancellationToken ct = default)
+    {
+        var r = await store.GetRecordingAsync(id, ct).ConfigureAwait(false);
+        if (r is null || !r.AvailableToAgents || r.State != RecordingState.Stopped) return null;
+        var events = await store.GetEventsAsync(id, ct).ConfigureAwait(false);
+        return ReplayPlanner.Plan(r, events, inputs);
+    }
 }

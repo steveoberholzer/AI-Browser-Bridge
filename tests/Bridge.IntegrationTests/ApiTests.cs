@@ -110,7 +110,7 @@ public class ApiSecurityTests : IAsyncLifetime
             "/api/v1/recordings", "/api/v1/recordings/x", "/api/v1/knowledge/search?q=a", "/api/v1/knowledge/x", "/api/v1/operator/messages"];
         foreach (var g in gets) Assert.Equal(HttpStatusCode.Unauthorized, (await _f.Anonymous.Send(HttpMethod.Get, g)).Status);
         string[] posts = ["/api/v1/actions", "/api/v1/tabs", "/api/v1/tasks", "/api/v1/tasks/x/complete", "/api/v1/actions/x/cancel", "/api/v1/operator/questions",
-            "/api/v1/operator/messages", "/api/v1/knowledge/proposals"];
+            "/api/v1/operator/messages", "/api/v1/knowledge/proposals", "/api/v1/recordings/x/replay-plan"];
         foreach (var p in posts) Assert.Equal(HttpStatusCode.Unauthorized, (await _f.Anonymous.Send(HttpMethod.Post, p, new { })).Status);
     }
 
@@ -483,6 +483,24 @@ public class ApiBehaviourTests : IAsyncLifetime
         var (s, b) = await _f.Agent.Send(HttpMethod.Get, $"/api/v1/recordings/{rec.Id}");
         Assert.Equal(HttpStatusCode.OK, s);
         Assert.True(b.GetProperty("result").GetProperty("events").GetArrayLength() >= 1);
+    }
+
+    [Fact]
+    public async Task Replay_plan_turns_a_shared_recording_into_steps_with_inputs()
+    {
+        var rec = _f.Recordings.Start("Replay demo", "Fixture", "goal", _f.T.Profile);
+        _f.Recordings.Capture(new Core.Contracts.RawCaptureEvent { Kind = "change", Url = "http://127.0.0.1:5199/form.html", Value = "Hopper",
+            Element = new ElementFingerprint { Tag = "input", Role = "textbox", Name = "Last name", Label = "Last name" } });
+        Assert.Equal(HttpStatusCode.NotFound, (await _f.Agent.Send(HttpMethod.Post, $"/api/v1/recordings/{rec.Id}/replay-plan", new { })).Status);
+        _f.Recordings.Stop(availableToAgents: true);
+        var (s, b) = await _f.Agent.Send(HttpMethod.Post, $"/api/v1/recordings/{rec.Id}/replay-plan", new { inputs = new Dictionary<string, string> { ["Last name"] = "Byron" } });
+        Assert.Equal(HttpStatusCode.OK, s);
+        var steps = b.GetProperty("result").GetProperty("steps");
+        Assert.Equal(2, steps.GetArrayLength());
+        Assert.Equal("navigate", steps[0].GetProperty("action").GetProperty("type").GetString());
+        Assert.Equal("Byron", steps[1].GetProperty("action").GetProperty("value").GetString());
+        Assert.Equal("fill", steps[1].GetProperty("action").GetProperty("type").GetString());
+        Assert.Contains("not permission", b.GetProperty("result").GetProperty("contentTrust").GetString());
     }
 
     [Fact]

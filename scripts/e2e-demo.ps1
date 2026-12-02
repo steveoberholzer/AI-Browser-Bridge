@@ -605,6 +605,44 @@ try {
         "$kinds" -match "auth-pause" -and @($firstName).Count -eq 1 -and $firstName.value -eq "Grace" -and -not $leak
     }
 
+    Step "Replay: a recorded task runs again with new values; each step is approved; the password is left to the operator; a misspelt input is refused" {
+        $nav = Start-BridgeAsync @("navigate", "$Site/form.html", "--wait", "30"); Approve-IfAsked; Wait-Bridge $nav | Out-Null
+        Select-Ui "TeachingTab"
+        Set-Ui "RecName" "Replay contact"; Set-Ui "RecApp" "Fixture CRM"; Set-Ui "RecGoal" "Add a contact"
+        Invoke-Ui "RecStart"
+        foreach ($pair in @(@("First name", "Grace"), @("Last name", "Hopper"), @("Password (should never be recorded)", "e2e-replay-pw"))) {
+            $h = Start-BridgeAsync @("fill", "--label", $pair[0], "--value", $pair[1], "--wait", "60"); Approve-Next; Wait-Bridge $h | Out-Null
+        }
+        $h = Start-BridgeAsync @("select", "--label", "Account", "--value", "Contoso", "--wait", "60"); Approve-Next; Wait-Bridge $h | Out-Null
+        $h = Start-BridgeAsync @("click", "--testid", "save-contact", "--wait", "60"); Approve-Next; Wait-Bridge $h | Out-Null
+        Start-Sleep 1
+        Select-Ui "TeachingTab"; Invoke-Ui "RecStop"
+        $rec = @((Bridge @("recordings")).Json.result | Where-Object { $_.name -eq "Replay contact" })[0]
+
+        $dry = (Bridge @("replay", $rec.id, "--dry-run", "--inputs", "Last name=Byron;First name=Ada")).Json.result
+        $kinds = ($dry.steps | ForEach-Object { $_.kind }) -join ","
+        $plan = $kinds -eq "action,action,action,operator,action,action" -and ($dry.inputs | Where-Object { $_.name -eq "Last name" }).value -eq "Byron"
+        $typo = Bridge @("replay", $rec.id, "--inputs", "Surname=Byron")
+        $typoRefused = $typo.Exit -ne 0 -and $typo.Raw -match "Surname"
+
+        $h = Start-BridgeAsync @("replay", $rec.id, "--inputs", "Last name=Byron;First name=Ada", "--wait", "60")
+        $answered = $false; $approvals = 0
+        $deadline = (Get-Date).AddSeconds(150)
+        while (-not $h.Process.HasExited -and (Get-Date) -lt $deadline) {
+            try { Invoke-Ui "ApproveYes" 2; $approvals++ } catch { }
+            if (-not $answered) { try { Find-Ui "AnswerBox" 1 | Out-Null; Set-Ui "AnswerBox" "done"; Invoke-Ui "AnswerButton"; $answered = $true } catch { } }
+        }
+        $r = Wait-Bridge $h 10
+        $ran = @($r.Json.result.ran).Count
+        $saved = (Contacts) -split "," -contains "Byron"
+        $leak = Select-String -Path (Join-Path $DataDir "bridge.db"), (Join-Path $DataDir "audit.db") -Pattern "e2e-replay-pw" -SimpleMatch -Quiet
+        # Leave the contact list as later steps expect it: remove the contacts this step created.
+        (Invoke-RestMethod "$Site/api/contacts") | Where-Object { $_.lastName -in "Hopper", "Byron" } | ForEach-Object { Invoke-RestMethod -Method Delete "$Site/api/contacts/$($_.id)" | Out-Null }
+        $all = $plan -and $typoRefused -and $r.Exit -eq 0 -and $ran -eq 6 -and $answered -and $approvals -ge 4 -and $saved -and -not $leak
+        if (-not $all) { Write-Host "    plan=$plan ($kinds) typo=$typoRefused exit=$($r.Exit) ran=$ran answered=$answered approvals=$approvals saved=$saved leak=$leak $($r.Raw)" }
+        $all
+    }
+
     Step "Knowledge: agent proposes, operator accepts and approves, agent retrieves" {
         $p = Bridge @("knowledge-propose", "--file", "$Root\samples\knowledge\proposal-example.json")
         Select-Ui "KnowledgeTab"; First-ListItem "ProposalList"; Invoke-Ui "AcceptProposal"; Start-Sleep 1; Invoke-Ui "KnowledgeApprove"; Start-Sleep 1

@@ -131,6 +131,10 @@ public static class McpTools
         new("proposal_status", "Proposal status", "Review state of a proposal.", new JsonObject { ["proposalId"] = S("string", "Proposal id.") }, ["proposalId"], true),
         new("recordings", "Recordings", "Recordings the operator shared with agents.", [], [], true),
         new("recording_get", "Get recording", "A recording's sanitised timeline.", new JsonObject { ["recordingId"] = S("string", "Recording id.") }, ["recordingId"], true),
+        new("replay_plan", "Replay plan", "A recording as numbered replay steps, with its recorded field values as inputs you can change. 'action' steps are run with replay_step (each is approved like any other action); 'operator' steps (signing in, unrecorded or secret values) are for the operator: ask them. Read-only.",
+            new JsonObject { ["recordingId"] = S("string", "Recording id (from recordings)."), ["inputs"] = new JsonObject { ["type"] = "object", ["description"] = "Field name -> value for this run, e.g. {\"Last name\": \"Byron\"}. Names are listed in the plan's inputs.", ["additionalProperties"] = S("string", "Value.") } }, ["recordingId"], true),
+        new("replay_step", "Run replay step", "Run one 'action' step of a replay plan as a normal action (it may wait for approval). Pass the same inputs as for replay_plan. Run steps in order, check each result, and stop at the first failure.",
+            With(new JsonObject { ["recordingId"] = S("string", "Recording id."), ["step"] = S("integer", "Step number from replay_plan."), ["inputs"] = new JsonObject { ["type"] = "object", ["description"] = "Same inputs as for replay_plan.", ["additionalProperties"] = S("string", "Value.") } }, true), ["recordingId", "step"], false),
 
         new("pair", "Pair with the bridge", "Request pairing. Returns a code: tell the operator to approve it in the app, then call pair_status. Needed once per token slot.",
             new JsonObject { ["name"] = S("string", "Your agent name as the operator will see it, e.g. Codex.") }, [], false),
