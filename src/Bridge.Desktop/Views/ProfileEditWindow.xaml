@@ -16,7 +16,7 @@
     <TextBox Text="{Binding Customer, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Customer" />
     <Label Content="Environment (you are responsible for this classification)" />
     <ComboBox ItemsSource="{Binding Environments}" SelectedItem="{Binding Environment}" AutomationProperties.Name="Environment" />
-    <Label Content="Allowed origins for agent actions (one per line, e.g. https://app.contoso.com or https://*.contoso.com)" />
+    <Label Content="Allowed origins for agent actions (one per line, e.g. https://app.contoso.com or https://*.contoso.com; * = any website)" />
     <TextBox Text="{Binding AllowedOrigins, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="90" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Allowed origins" />
     <TextBlock Style="{StaticResource Subtle}" Text="Leave empty and agents may only observe in this profile." />
     <Label Content="Home page" />

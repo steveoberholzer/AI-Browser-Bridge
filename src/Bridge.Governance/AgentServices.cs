@@ -21,7 +21,10 @@ public sealed class AgentRegistry(IAgentStore store, IClock clock, IAuditWriter 
     public event EventHandler? Changed;
     /// <summary>Raised when an agent becomes active after being disconnected (reconnection).</summary>
     public event EventHandler<AgentIdentity>? AgentConnected;
+    /// <summary>The agent went idle (no calls for <see cref="ConnectedWindow"/>). Not a revocation: its leases stay.</summary>
     public event EventHandler<AgentIdentity>? AgentDisconnected;
+    /// <summary>The operator revoked the agent's pairing.</summary>
+    public event EventHandler<AgentIdentity>? AgentRevoked;
 
     public IReadOnlyList<AgentIdentity> Agents => store.List();
 
@@ -183,7 +186,7 @@ public sealed class AgentRegistry(IAgentStore store, IClock clock, IAuditWriter 
         lock (_gate) _lastSeen.Remove(agentId);
         _ = audit.WriteAsync("pairing", "agent.revoked", agentId: a.Id, agentName: a.Name, operatorIdentity: operatorIdentity);
         bus.Publish(EventTypes.LeaseRevoked, new { agentId, reason = "agent revoked" }, agentId);
-        AgentDisconnected?.Invoke(this, a);
+        AgentRevoked?.Invoke(this, a);
         Changed?.Invoke(this, EventArgs.Empty);
     }
 }

@@ -7,8 +7,10 @@ namespace Bridge.Governance;
 
 /// <summary>
 /// Composes the governance services around a browser controller and wires cross-cutting rules:
-/// reconnection resets to Supervised, disconnection and profile switches revoke leases, and a
-/// housekeeping tick expires approvals, leases and questions.
+/// reconnection resets Trusted to Supervised, pairing revocation and profile switches revoke leases, and a
+/// housekeeping tick expires approvals, leases and questions. An agent going idle does NOT revoke its leases:
+/// agents call the API in bursts (the CLI is stateless), so idleness says nothing about intent, and a lease the
+/// operator granted for 15 minutes must last 15 minutes.
 /// </summary>
 public sealed class BridgeRuntime : IDisposable
 {
@@ -43,6 +45,7 @@ public sealed class BridgeRuntime : IDisposable
 
         Agents.AgentConnected += OnAgentConnected;
         Agents.AgentDisconnected += OnAgentDisconnected;
+        Agents.AgentRevoked += OnAgentRevoked;
         Governance.Changed += OnGovernanceChanged;
         _lastProfileId = Governance.Profile?.Id;
     }
@@ -57,8 +60,16 @@ public sealed class BridgeRuntime : IDisposable
 
     private void OnAgentDisconnected(object? sender, AgentIdentity agent)
     {
-        Leases.Revoke(l => l.AgentId == agent.Id, "agent disconnected", "system");
-        Operator.PostSystem($"Agent '{agent.Name}' disconnected or idle; its leases were revoked.", agentId: agent.Id);
+        var held = Leases.Active.Count(l => l.AgentId == agent.Id);
+        Operator.PostSystem(held == 0
+            ? $"Agent '{agent.Name}' disconnected or idle."
+            : $"Agent '{agent.Name}' is idle. Its unrestricted lease stays active until it ends or you restore the safety gates.", agentId: agent.Id);
+    }
+
+    private void OnAgentRevoked(object? sender, AgentIdentity agent)
+    {
+        Leases.Revoke(l => l.AgentId == agent.Id, "agent revoked", "system");
+        Operator.PostSystem($"Agent '{agent.Name}' was revoked; its leases ended.", agentId: agent.Id);
     }
 
     private void OnGovernanceChanged(object? sender, EventArgs e)
@@ -85,6 +96,7 @@ public sealed class BridgeRuntime : IDisposable
     {
         Agents.AgentConnected -= OnAgentConnected;
         Agents.AgentDisconnected -= OnAgentDisconnected;
+        Agents.AgentRevoked -= OnAgentRevoked;
         Governance.Changed -= OnGovernanceChanged;
         Dispatcher.Dispose();
     }

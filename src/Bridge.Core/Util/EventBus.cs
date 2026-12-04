@@ -78,6 +78,7 @@ public static class EventTypes
     public const string EmergencyResume = "emergency.resume";
     public const string LeaseGranted = "lease.granted";
     public const string LeaseRevoked = "lease.revoked";
+    public const string LeaseExtended = "lease.extended";
     public const string ProfileChanged = "profile.changed";
     public const string TabUpdated = "tab.updated";
     public const string TaskUpdated = "task.updated";

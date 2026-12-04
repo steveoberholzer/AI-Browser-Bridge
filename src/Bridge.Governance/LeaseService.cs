@@ -126,6 +126,35 @@ public sealed class LeaseService(IClock clock, IAuditWriter audit, IEventBus bus
 
     public int RevokeAll(string reason, string by) => Revoke(_ => true, reason, by);
 
+    /// <summary>
+    /// Operator-only: adds time to every active timed lease that matches (the banner's "+1 min" button).
+    /// Leases without a time limit are left alone. There is no agent route to this.
+    /// </summary>
+    public int Extend(Func<OverrideLease, bool> predicate, TimeSpan by, string operatorIdentity)
+    {
+        if (by <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(by), "An extension must add time.");
+        ExpireDue();
+        List<OverrideLease> extended;
+        lock (_gate)
+        {
+            extended = _leases.Where(l => IsValid(l) && l.ExpiresAtMonotonic is not null && predicate(l)).ToList();
+            foreach (var l in extended)
+            {
+                l.ExpiresAtMonotonic += by;
+                l.ExpiresUtcDisplay = (l.ExpiresUtcDisplay ?? clock.UtcNow) + by;
+            }
+        }
+        foreach (var l in extended)
+        {
+            store.SaveLease(l);
+            _ = audit.WriteAsync("lease", "lease.extended", agentId: l.AgentId, agentName: l.AgentName, operatorIdentity: operatorIdentity,
+                details: $"lease={l.Id}; added={by}; expires={l.ExpiresUtcDisplay:u}");
+            bus.Publish(EventTypes.LeaseExtended, new { l.Id, l.AgentId, l.ExpiresUtcDisplay, remainingSeconds = Remaining(l)?.TotalSeconds }, l.AgentId);
+        }
+        if (extended.Count > 0) Changed?.Invoke(this, EventArgs.Empty);
+        return extended.Count;
+    }
+
     private void OnRevoked(OverrideLease l, string by)
     {
         store.SaveLease(l);

@@ -1,6 +1,6 @@
 # Implementation status
 
-Last updated: 2026-11-30. Specification: `AI-Browser-Bridge-Specification.md` v1.0.
+Last updated: 2026-12-04. Specification: `AI-Browser-Bridge-Specification.md` v1.0.
 
 Every "works" claim below is backed by an automated test or a live end-to-end run against the local test site.
 Things that weren't tested are listed as such.
@@ -440,6 +440,30 @@ Verified by:
     and saves the new contact;
   - the password isn't in either database.
 - Fixed on the way: `--dry-run` wasn't registered as a CLI flag, so it took the next argument as its value.
+
+## Lease lifetime, +1 min and open profiles (2026-12-04)
+
+Operator report: an unrestricted lease granted for 15 minutes stopped working after about 3 minutes, or after the
+operator left and came back to the Remote Desktop session, and the agent started prompting again.
+- **Cause:** an agent that made no API call for 2 minutes was marked disconnected, and disconnection revoked all its
+  leases. The CLI is stateless, so any pause (the agent thinking, waiting on the operator, the operator away) ended
+  the lease early.
+- **Fix:** going idle no longer ends a lease. Leases still end on expiry, Restore Safety Gates, emergency stop, a profile
+  switch, task end (task leases), revoking the agent's pairing (new `AgentRegistry.AgentRevoked` event) and app exit.
+  Reconnecting after idleness still resets Trusted to Supervised. See `docs/security.md`, "Lease lifetime and open
+  profiles", for the reading of the specification's "revoke on disconnect".
+- **`+1 min` on the red banner:** `LeaseService.Extend` adds a minute per click to every active timed lease. Audited
+  (`lease.extended`), published as an SSE event, operator-only (no API route). Ended leases can't be revived.
+- **Countdown:** it showed `mm:ss`, so a 60-minute or extended lease wrapped round (65 minutes showed `05:00`). It now
+  shows `h:mm:ss` from an hour up.
+- **Open profile:** an "Open (any website)" template, and `*` in the profile editor, set the allowed origins to
+  `https://*` and `http://*`. Org prohibited origins and the non-web-scheme refusal still apply.
+
+Verified by: unit tests (idle agent keeps its lease for the full duration, pairing revocation ends it, extend only
+timed leases and never revive one, open profile coverage and policy with an org-prohibited origin) and UI tests (`+1
+min` five clicks, hour formatting). `dotnet test`: 224 passed, 0 failed. `scripts\e2e-demo.ps1 -NoBuild`: 45 / 45.
+Not verified live: no E2E step clicks `+1 min` or holds a lease across an idle period with the real app, and the
+RDP-disconnect scenario wasn't reproduced by hand.
 
 ## Unsupported capabilities
 

@@ -66,8 +66,8 @@ public sealed record OverrideLease
     public string? TaskId { get; init; }
     public DateTimeOffset GrantedUtc { get; init; }
     /// <summary>Monotonic timestamp (IClock.MonotonicNow) at which the lease expires.</summary>
-    public TimeSpan? ExpiresAtMonotonic { get; init; }
-    public DateTimeOffset? ExpiresUtcDisplay { get; init; }
+    public TimeSpan? ExpiresAtMonotonic { get; set; }
+    public DateTimeOffset? ExpiresUtcDisplay { get; set; }
     public DateTimeOffset? RevokedUtc { get; set; }
     public string? RevocationReason { get; set; }
     public string GrantedBy { get; init; } = "operator";

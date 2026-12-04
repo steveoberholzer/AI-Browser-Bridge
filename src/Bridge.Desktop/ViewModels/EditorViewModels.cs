@@ -53,10 +53,12 @@ public sealed partial class ProfileEditViewModel : ObservableObject
         var origins = new List<string>();
         foreach (var line in AllowedOrigins.Split(['\n', ',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
+            if (line == "*") { origins.AddRange([AnyOrigin.Https, AnyOrigin.Http]); continue; } // open profile: any website
             var o = line.Contains('*') ? line.TrimEnd('/').ToLowerInvariant() : OriginUtil.GetOrigin(line);
             if (string.IsNullOrEmpty(o) || !(o.StartsWith("http://") || o.StartsWith("https://"))) { Error = $"'{line}' is not an http(s) origin."; return null; }
             origins.Add(o);
         }
+        origins = origins.Distinct().ToList();
         var home = string.IsNullOrWhiteSpace(HomeUrl) ? "about:blank" : HomeUrl.Trim();
         if (home != "about:blank" && Browser.WebViewBrowserController.NormaliseUrl(home) is not { } normalised) { Error = "Home URL must be http(s) or about:blank."; return null; }
         else if (home != "about:blank") home = Browser.WebViewBrowserController.NormaliseUrl(home)!;

@@ -54,7 +54,7 @@ restrictions · approved knowledge · the audit trail · the operator's attentio
 | T6 | Token theft or leakage | 256-bit random token, stored server-side only as SHA-256. Client copy is DPAPI (current user) with entropy. Never printed, logged, put in URLs or exposed to pages. Pairing needs an operator-confirmed 6-digit code; the poll secret is hashed; max 5 pending; 5-minute expiry. The operator can revoke any agent. | Unit tests: pairing. UI test: token store round trip, no plaintext. |
 | T7 | Secrets persisted (recordings, logs, audit, knowledge, actions) | Sensitive fields (password, token or secret-like names, autocomplete, `data-bridge-sensitive`) are never captured. Values are dropped, not masked. Redaction (bearer, JWT, key=value secrets, connection strings, URL query secrets) runs before every write. The recorder pauses on sign-in pages. Network bodies are never captured. Knowledge is sanitised on export. | Unit tests: redaction. E2E: the password and token typed during a recording are absent from both databases. |
 | T8 | Imported knowledge carries malicious instructions or policy | Packs contain procedures only. A checksum detects tampering. Imports land as **untrusted drafts** that need operator approval, and they can't create or alter policies. Approved knowledge is guidance, not permission. | Unit tests: pack round trip, tamper rejection, injected policy fields ignored |
-| T9 | Unrestricted access left on | Leases are time- or task-limited, held in memory only, never persisted, and revoked on exit, crash, emergency stop or Restore Safety Gates. A red banner with a countdown is shown while active. Global, PROD and Unknown-environment leases need the typed `UNRESTRICTED`. Org restrictions can forbid leases in PROD. | UI tests: acknowledgement, typed confirmation, banner, expiry, restart safe mode |
+| T9 | Unrestricted access left on | Leases are time- or task-limited, held in memory only, never persisted, and revoked on exit, crash, emergency stop, Restore Safety Gates, profile switch, task end (task leases) or revoking the agent's pairing. An agent going idle does not end its lease (see "Lease lifetime" below). Only the operator can extend a lease (the banner's `+1 min` button); agents have no route to it. A red banner with a countdown is shown while active. Global, PROD and Unknown-environment leases need the typed `UNRESTRICTED`. Org restrictions can forbid leases in PROD. | UI tests: acknowledgement, typed confirmation, banner, expiry, restart safe mode |
 | T10 | Runaway agent | Emergency stop (button, `Ctrl+Shift+X`, `Pause`) cancels queued and pending actions, revokes leases, and rejects new actions until the operator resumes, which returns to Supervised. An action already executing is cancelled where possible and marked `OUTCOME_UNKNOWN`; it can't be undone. | UI test: binding. E2E: keyboard stop. Unit test: stop/dispatch race. |
 | T11 | Crash or restart leaves elevated state | Start-up is always Supervised, with the profile unconfirmed and no leases. Browser process crashes mark the tab, pending actions aren't replayed, and the generation is bumped. | UI test "restart safe mode". E2E close and reopen. |
 | T12 | Cross-profile or cross-customer leakage | Separate WebView2 user-data folder per profile. Knowledge search is customer-scoped. Tabs outside the allowed origins are masked from agents, and so is the content of cross-origin frames from origins the profile doesn't allow. Actions in a frame are checked against the frame's own origin. Profile switches need operator confirmation. Approvals are bound to the profile, so a switch voids them. | Unit tests: profile scoping |
@@ -111,3 +111,20 @@ Profile deletion removes the browser data. Signing out clears cookies.
 
 This is a local tool with no network service beyond loopback. Report suspected issues to the maintainer privately,
 with steps to reproduce against the local test site.
+
+## Lease lifetime and open profiles
+
+- **Idle agents keep their lease.** The CLI is stateless, so the bridge only knows an agent is "connected" while it
+  makes calls. Earlier versions revoked an agent's leases after 2 minutes without a call, which ended leases early
+  whenever the agent was thinking or waiting, or the operator was away from a Remote Desktop session. A lease now runs
+  for the time the operator chose. It still ends on expiry, Restore Safety Gates, emergency stop, a profile switch,
+  task end (task leases), revoking the agent's pairing, and app exit. This reads the specification's "revoke on
+  disconnect" as revoking the pairing, because idleness can't be told apart from a disconnect over a stateless CLI.
+  Reconnecting after idleness still drops Trusted mode back to Supervised; a lease isn't affected by that.
+- **`+1 min`.** Each click on the banner adds one minute to every active timed lease. It's audited (`lease.extended`)
+  and published to the agent as an event. An expired or revoked lease can't be revived.
+- **Open profiles.** A profile whose allowed origins are `https://*` and `http://*` (the "Open (any website)"
+  template, or `*` in the profile editor) lets agents act on any web origin. Organisational prohibited origins still
+  apply, non-web schemes are still refused, and risky actions still ask unless a lease is active. Classify the
+  environment honestly: Unknown and PROD still raise risk and need typed confirmation for a lease. Don't use an open
+  profile for a customer's tenant: its allowed origins are what keeps an agent on that tenant.

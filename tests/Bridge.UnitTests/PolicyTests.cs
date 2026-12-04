@@ -201,6 +201,18 @@ public class PolicyTests : IDisposable
     }
 
     [Fact]
+    public void Open_profile_lets_agents_navigate_anywhere_but_org_restrictions_still_apply()
+    {
+        var open = _t.Profile with { AllowedOrigins = [AnyOrigin.Https, AnyOrigin.Http] }; // same id: the test tab belongs to it
+        var d = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Navigate, url: "https://www.example.org/docs", profile: open));
+        Assert.Equal(PolicyEffect.Allow, d.Effect);
+        Assert.Equal(PolicyEffect.Deny, _t.Runtime.Policy.Evaluate(Ctx(ActionType.Navigate, url: "file:///c:/windows/win.ini", profile: open)).Effect);
+        _t.Runtime.Leases.Restrictions = new HardRestrictions { ProhibitedOriginPatterns = ["https://*.bank.example"] };
+        var blocked = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Navigate, url: "https://www.bank.example/", profile: open));
+        Assert.Equal(ErrorCodes.HardRestriction, blocked.ErrorCode);
+    }
+
+    [Fact]
     public void Evaluation_trail_records_the_documented_order()
     {
         var d = _t.Runtime.Policy.Evaluate(Ctx(ActionType.Click, Button("Save")));
@@ -252,7 +264,7 @@ public class LeaseTests : IDisposable
     }
 
     [Fact]
-    public void Task_lease_revoked_when_task_completes_and_agent_disconnect_revokes()
+    public void Task_lease_revoked_when_task_completes_and_agent_revocation_revokes()
     {
         var (agent, _) = _t.PairAgent();
         var task = _t.Runtime.Tasks.Begin(agent, "x", _t.Profile.Id, null, null);
@@ -261,11 +273,56 @@ public class LeaseTests : IDisposable
         _t.Runtime.Tasks.Complete(agent, task.Id, "done");
         Assert.Empty(_t.Runtime.Leases.Active);
 
-        _t.Runtime.Agents.Touch(agent.Id);
         _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [_t.Profile.Id], Acknowledged = true, DurationKind = LeaseDuration.Session }, "op");
-        _t.Clock.Advance(TimeSpan.FromMinutes(3));
-        _t.Runtime.Tick();
+        _t.Runtime.Agents.Revoke(agent.Id, "op");
         Assert.Empty(_t.Runtime.Leases.Active);
+    }
+
+    [Fact]
+    public void Idle_agent_keeps_its_lease_for_the_full_duration()
+    {
+        // The CLI is stateless: an agent thinking, or waiting while the operator is away from the RDP session,
+        // makes no calls for minutes. That must not end a lease the operator granted for 15 minutes.
+        var (agent, token) = _t.PairAgent();
+        _t.Runtime.Agents.Authenticate(token);
+        var lease = _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [_t.Profile.Id], Acknowledged = true, Duration = TimeSpan.FromMinutes(15) }, "op");
+        _t.Clock.Advance(TimeSpan.FromMinutes(10));
+        _t.Runtime.Tick();
+        Assert.False(_t.Runtime.Agents.IsConnected(agent.Id));
+        Assert.True(_t.Runtime.Leases.IsValid(lease));
+        _t.Runtime.Agents.Authenticate(token); // comes back
+        Assert.True(_t.Runtime.Leases.IsValid(lease));
+        _t.Clock.Advance(TimeSpan.FromMinutes(5.01));
+        Assert.False(_t.Runtime.Leases.IsValid(lease));
+    }
+
+    [Fact]
+    public void Extend_adds_time_to_timed_leases_only()
+    {
+        var (agent, _) = _t.PairAgent();
+        var timed = _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [_t.Profile.Id], Acknowledged = true, Duration = TimeSpan.FromMinutes(15) }, "op");
+        var session = _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [_t.Profile.Id], Acknowledged = true, DurationKind = LeaseDuration.Session }, "op");
+        _t.Clock.Advance(TimeSpan.FromMinutes(14));
+        Assert.Equal(1, _t.Runtime.Leases.Extend(_ => true, TimeSpan.FromMinutes(1), "op"));
+        Assert.Equal(1, _t.Runtime.Leases.Extend(_ => true, TimeSpan.FromMinutes(1), "op"));
+        Assert.Equal(TimeSpan.FromMinutes(3), _t.Runtime.Leases.Remaining(timed));
+        Assert.Null(session.ExpiresAtMonotonic);
+        Assert.Throws<ArgumentOutOfRangeException>(() => _t.Runtime.Leases.Extend(_ => true, TimeSpan.FromMinutes(-5), "op"));
+        _t.Clock.Advance(TimeSpan.FromMinutes(3));
+        Assert.False(_t.Runtime.Leases.IsValid(timed));
+        Assert.Equal(0, _t.Runtime.Leases.Extend(l => l.Id == timed.Id, TimeSpan.FromMinutes(1), "op")); // an ended lease can't be revived
+    }
+
+    [Fact]
+    public void Open_profile_allows_any_web_origin_and_the_lease_covers_it()
+    {
+        var (agent, _) = _t.PairAgent();
+        var open = _t.Profile with { AllowedOrigins = [AnyOrigin.Https, AnyOrigin.Http] }; // same id: the test tab belongs to it
+        _t.Profiles.Save(open);
+        _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [open.Id], Acknowledged = true }, "op");
+        foreach (var origin in new[] { "https://www.example.org", "http://intranet:8080", "https://a.b.c.contoso.com" })
+            Assert.NotNull(_t.Runtime.Leases.FindCovering(agent.Id, open.Id, "tab-1", origin, open.AllowedOrigins, null));
+        Assert.Null(_t.Runtime.Leases.FindCovering(agent.Id, open.Id, "tab-1", "file:", open.AllowedOrigins, null));
     }
 
     [Fact]

@@ -81,6 +81,7 @@ public sealed partial class GovernanceViewModel : ObservableObject
     [ObservableProperty] private bool _isUnrestrictedActive;
     [ObservableProperty] private string _unrestrictedBannerText = "";
     [ObservableProperty] private string _leaseCountdown = "";
+    [ObservableProperty] private bool _hasTimedLease;
     [ObservableProperty] private string? _lastError;
     [ObservableProperty] private int _pendingApprovalCount;
 
@@ -138,7 +139,8 @@ public sealed partial class GovernanceViewModel : ObservableObject
     {
         var active = _rt.Leases.Active;
         if (active.Count != Leases.Count) { Refresh(); return; }
-        LeaseCountdown = string.Join("  ", active.Select(l => _rt.Leases.Remaining(l) is { } r ? $"expires in {r:mm\\:ss}" : l.DurationKind switch
+        HasTimedLease = active.Any(l => l.ExpiresAtMonotonic is not null);
+        LeaseCountdown = string.Join("  ", active.Select(l => _rt.Leases.Remaining(l) is { } r ? $"expires in {FormatRemaining(r)}" : l.DurationKind switch
         {
             LeaseDuration.Task => "until task ends",
             LeaseDuration.Session => "until session ends",
@@ -167,6 +169,18 @@ public sealed partial class GovernanceViewModel : ObservableObject
     {
         _rt.Leases.RevokeAll("operator restored safety gates", OperatorIdentity);
         Refresh();
+    }
+
+    /// <summary>m:ss under an hour, h:mm:ss above (a 60-minute lease, or one extended past an hour, must not show 00:xx).</summary>
+    public static string FormatRemaining(TimeSpan r) =>
+        r.TotalHours >= 1 ? $"{(int)r.TotalHours}:{r.Minutes:00}:{r.Seconds:00}" : $"{r.Minutes}:{r.Seconds:00}";
+
+    /// <summary>Banner "+1 min": each click adds a minute to every active timed lease.</summary>
+    [RelayCommand]
+    private void ExtendLeases()
+    {
+        _rt.Leases.Extend(_ => true, TimeSpan.FromMinutes(1), OperatorIdentity);
+        Tick();
     }
 
     [RelayCommand]

@@ -218,6 +218,29 @@ public class UnrestrictedUiTests : IDisposable
     }
 
     [Fact]
+    public void Plus_one_minute_button_adds_a_minute_per_click()
+    {
+        var gov = new GovernanceViewModel(_t.Runtime, new InlineDispatcher(), "op");
+        new UnrestrictedViewModel(_t.Runtime, "op", null) { Acknowledged = true }.Grant();
+        gov.Refresh();
+        Assert.True(gov.HasTimedLease);
+        _t.Clock.Advance(TimeSpan.FromMinutes(14));
+        for (var i = 0; i < 5; i++) gov.ExtendLeasesCommand.Execute(null);
+        Assert.Contains("expires in 6:00", gov.LeaseCountdown);
+        _t.Clock.Advance(TimeSpan.FromMinutes(5.9));
+        _t.Runtime.Tick();
+        gov.Refresh();
+        Assert.True(gov.IsUnrestrictedActive);
+    }
+
+    [Fact]
+    public void Countdown_shows_hours_for_long_leases()
+    {
+        Assert.Equal("1:05:00", GovernanceViewModel.FormatRemaining(TimeSpan.FromMinutes(65)));
+        Assert.Equal("9:07", GovernanceViewModel.FormatRemaining(TimeSpan.FromSeconds(547)));
+    }
+
+    [Fact]
     public void Lease_expires_on_the_clock_and_banner_disappears()
     {
         var gov = new GovernanceViewModel(_t.Runtime, new InlineDispatcher(), "op");

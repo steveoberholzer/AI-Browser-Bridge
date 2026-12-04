@@ -141,7 +141,7 @@ Prohibited actions. **Critical destructive** actions need the operator to type `
 `text/event-stream`, `id:` = sequence number. Reconnect with `Last-Event-ID` to replay missed events (from a bounded
 in-memory buffer; if the gap is too large you get an `event: reset` and should re-read status and pending actions). Types: `action.updated`, `approval.requested`,
 `approval.decided`, `discussion.message`, `question.updated`, `question.answered`, `operator.message`, `task.updated`,
-`mode.changed`, `emergency.stop`, `emergency.resume`, `lease.granted`, `lease.revoked`, `profile.changed`,
+`mode.changed`, `emergency.stop`, `emergency.resume`, `lease.granted`, `lease.extended`, `lease.revoked`, `profile.changed`,
 `tab.updated`, `recording.updated`, `knowledge.updated`, `heartbeat`.
 
 ```powershell

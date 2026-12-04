@@ -112,6 +112,10 @@
         <DockPanel>
           <Button DockPanel.Dock="Right" Content="Restore Safety Gates" Command="{Binding Governance.RestoreSafetyGatesCommand}" Style="{StaticResource OnBanner}" Foreground="{DynamicResource DangerFg}"
                   AutomationProperties.AutomationId="RestoreSafetyGates" />
+          <Button DockPanel.Dock="Right" Content="+1 min" Command="{Binding Governance.ExtendLeasesCommand}" Style="{StaticResource OnBanner}" Foreground="{DynamicResource DangerFg}"
+                  Margin="0,0,8,0" ToolTip="Add one minute to the unrestricted lease. Click again for more."
+                  Visibility="{Binding Governance.HasTimedLease, Converter={StaticResource BoolToVis}}"
+                  AutomationProperties.AutomationId="ExtendLease" />
           <TextBlock DockPanel.Dock="Right" Text="{Binding Governance.LeaseCountdown}" Foreground="{DynamicResource DangerFg}" FontWeight="Bold" VerticalAlignment="Center" Margin="10,0" />
           <TextBlock Text="{Binding Governance.UnrestrictedBannerText}" Foreground="{DynamicResource DangerFg}" FontWeight="Bold" VerticalAlignment="Center" />
         </DockPanel>
