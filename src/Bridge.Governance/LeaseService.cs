@@ -7,6 +7,8 @@ namespace Bridge.Governance;
 public sealed record LeaseGrantRequest
 {
     public required AgentIdentity Agent { get; init; }
+    /// <summary>Cover every paired agent (Agent is then ignored). Revoked agents are still denied by policy step 1.</summary>
+    public bool AllAgents { get; init; }
     public bool Global { get; init; }
     public IReadOnlyList<string> ProfileIds { get; init; } = [];
     public IReadOnlyList<string> TabIds { get; init; } = [];
@@ -51,7 +53,7 @@ public sealed class LeaseService(IClock clock, IAuditWriter audit, IEventBus bus
         TimeSpan? expiresMono = r.DurationKind == LeaseDuration.Minutes ? clock.MonotonicNow + (r.Duration ?? TimeSpan.FromMinutes(15)) : null;
         var lease = new OverrideLease
         {
-            Id = Ids.New("lease"), AgentId = r.Agent.Id, AgentName = r.Agent.Name, Global = r.Global,
+            Id = Ids.New("lease"), AgentId = r.AllAgents ? AllAgents : r.Agent.Id, AgentName = r.AllAgents ? "all paired agents" : r.Agent.Name, Global = r.Global,
             ProfileIds = r.Global ? scoped.Select(p => p.Id).ToList() : r.ProfileIds.ToList(), TabIds = r.TabIds.ToList(),
             OriginPatterns = r.OriginPatterns.ToList(), DurationKind = r.DurationKind, Duration = r.Duration, TaskId = r.TaskId,
             GrantedUtc = now, ExpiresAtMonotonic = expiresMono,
@@ -61,7 +63,7 @@ public sealed class LeaseService(IClock clock, IAuditWriter audit, IEventBus bus
         store.SaveLease(lease);
         _ = audit.WriteAsync("lease", "lease.granted", agentId: lease.AgentId, agentName: lease.AgentName, operatorIdentity: operatorIdentity,
             details: $"global={lease.Global}; profiles={string.Join(",", lease.ProfileIds)}; tabs={(lease.TabIds.Count == 0 ? "all" : string.Join(",", lease.TabIds))}; origins={(lease.OriginPatterns.Count == 0 ? "profile allowed origins" : string.Join(",", lease.OriginPatterns))}; duration={lease.DurationKind} {lease.Duration}; expires={lease.ExpiresUtcDisplay:u}");
-        bus.Publish(EventTypes.LeaseGranted, new { lease.Id, lease.AgentId, lease.ExpiresUtcDisplay, lease.DurationKind }, lease.AgentId);
+        bus.Publish(EventTypes.LeaseGranted, new { lease.Id, lease.AgentId, lease.ExpiresUtcDisplay, lease.DurationKind }, EventTarget(lease));
         Changed?.Invoke(this, EventArgs.Empty);
         return lease;
     }
@@ -81,25 +83,39 @@ public sealed class LeaseService(IClock clock, IAuditWriter audit, IEventBus bus
     public bool IsValid(OverrideLease lease) =>
         lease.RevokedUtc is null && (lease.ExpiresAtMonotonic is null || clock.MonotonicNow < lease.ExpiresAtMonotonic);
 
-    /// <summary>Finds a valid lease covering this agent, profile, tab and origin.</summary>
-    public OverrideLease? FindCovering(string agentId, string? profileId, string? tabId, string? origin, IReadOnlyList<string> profileAllowedOrigins, string? taskId)
+    /// <summary>
+    /// Finds a valid lease covering this agent, profile, tab, task and origin. When none covers it but a lease is
+    /// active, <paramref name="miss"/> says why (shown on the approval card, so a prompt during a lease is explained).
+    /// The profile's own allowed origins are NOT re-checked here: policy step 3 has already confined the action to
+    /// them, and re-checking made pages without a web origin (about:blank, a new tab) fall through to a prompt.
+    /// Only origins the operator typed into the lease narrow it further.
+    /// </summary>
+    public OverrideLease? FindCovering(string agentId, string? profileId, string? tabId, string? origin, string? taskId, out string? miss)
     {
         ExpireDue();
+        miss = null;
         lock (_gate)
         {
             foreach (var l in _leases)
             {
-                if (!IsValid(l) || l.AgentId != agentId) continue;
-                if (profileId is null || !l.ProfileIds.Contains(profileId)) continue;
-                if (l.TabIds.Count > 0 && (tabId is null || !l.TabIds.Contains(tabId))) continue;
-                if (l.DurationKind == LeaseDuration.Task && l.TaskId != taskId) continue;
-                var origins = l.OriginPatterns.Count > 0 ? l.OriginPatterns : profileAllowedOrigins;
-                if (origins.Count > 0 && (origin is null || !OriginUtil.InList(origin, origins))) continue;
-                return l;
+                if (!IsValid(l)) continue;
+                string? why =
+                    l.AgentId != AllAgents && l.AgentId != agentId ? $"it was granted to agent '{l.AgentName}', not this agent" :
+                    profileId is null ? "no profile is active" :
+                    !l.Global && !l.ProfileIds.Contains(profileId) ? "it covers a different profile" :
+                    l.TabIds.Count > 0 && (tabId is null || !l.TabIds.Contains(tabId)) ? $"it covers only tab {string.Join(", ", l.TabIds)}" :
+                    l.DurationKind == LeaseDuration.Task && l.TaskId != taskId ? "it covers a different task" :
+                    l.OriginPatterns.Count > 0 && (origin is null || !OriginUtil.InList(origin, l.OriginPatterns)) ? $"it covers only {string.Join(", ", l.OriginPatterns)}" :
+                    null;
+                if (why is null) { miss = null; return l; }
+                miss ??= $"unrestricted lease {l.Id} doesn't apply: {why}";
             }
         }
         return null;
     }
+
+    /// <summary>Agent id of a lease that covers every paired agent.</summary>
+    public const string AllAgents = "*";
 
     public void ExpireDue()
     {
@@ -123,6 +139,9 @@ public sealed class LeaseService(IClock clock, IAuditWriter audit, IEventBus bus
         foreach (var l in revoked) OnRevoked(l, by);
         return revoked.Count;
     }
+
+    /// <summary>Lease events go to the lease's agent; an all-agents lease is announced to every agent.</summary>
+    private static string? EventTarget(OverrideLease l) => l.AgentId == AllAgents ? null : l.AgentId;
 
     public int RevokeAll(string reason, string by) => Revoke(_ => true, reason, by);
 
@@ -149,7 +168,7 @@ public sealed class LeaseService(IClock clock, IAuditWriter audit, IEventBus bus
             store.SaveLease(l);
             _ = audit.WriteAsync("lease", "lease.extended", agentId: l.AgentId, agentName: l.AgentName, operatorIdentity: operatorIdentity,
                 details: $"lease={l.Id}; added={by}; expires={l.ExpiresUtcDisplay:u}");
-            bus.Publish(EventTypes.LeaseExtended, new { l.Id, l.AgentId, l.ExpiresUtcDisplay, remainingSeconds = Remaining(l)?.TotalSeconds }, l.AgentId);
+            bus.Publish(EventTypes.LeaseExtended, new { l.Id, l.AgentId, l.ExpiresUtcDisplay, remainingSeconds = Remaining(l)?.TotalSeconds }, EventTarget(l));
         }
         if (extended.Count > 0) Changed?.Invoke(this, EventArgs.Empty);
         return extended.Count;
@@ -159,7 +178,7 @@ public sealed class LeaseService(IClock clock, IAuditWriter audit, IEventBus bus
     {
         store.SaveLease(l);
         _ = audit.WriteAsync("lease", "lease.revoked", agentId: l.AgentId, agentName: l.AgentName, operatorIdentity: by, details: $"lease={l.Id}; reason={l.RevocationReason}");
-        bus.Publish(EventTypes.LeaseRevoked, new { l.Id, l.AgentId, reason = l.RevocationReason }, l.AgentId);
+        bus.Publish(EventTypes.LeaseRevoked, new { l.Id, l.AgentId, reason = l.RevocationReason }, EventTarget(l));
         Changed?.Invoke(this, EventArgs.Empty);
     }
 }

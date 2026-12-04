@@ -114,6 +114,7 @@ requires fresh approval" and the audit inspection in step 27.
 | Requests from cross-origin (out-of-process) frames were missing from the network log | DevTools auto-attaches to frame and dedicated-worker sessions and enables Network there. Frame documents, which no DevTools session reports, are recorded from WebView2 frame navigation events. |
 | `--no-wait` still printed "Waiting for operator approval…" | It now prints the follow-up `action-status` command instead |
 | Dark theme: buttons, combo boxes, lists, tabs and scroll bars kept the light Windows chrome with white text (very low contrast) | Every control used by the app now has a theme-aware template (`Themes/Styles.xaml`). Palettes were extended (hover, pressed, focus, header, scroll bar, tooltip) and chosen for WCAG AA text contrast. Hard-coded colours were removed, colours set from code use resource references so they follow a live theme switch, and the native title bar follows the theme. Checked by screenshots of the main window and the Profiles dialog in both themes. |
+| Dark theme: the Activity panel's "Recent tasks and reports" section was black on black (operator report, 2026-12-04). The `Expander` had no theme style, so the Windows default set black text, and the task names inside inherited it. | Theme-aware `Expander` style (chevron header, theme foreground) in `Themes/Styles.xaml`. Checked by a screenshot of the running app in the dark theme. |
 
 ## Network interception coverage (measured)
 
@@ -464,6 +465,26 @@ timed leases and never revive one, open profile coverage and policy with an org-
 min` five clicks, hour formatting). `dotnet test`: 224 passed, 0 failed. `scripts\e2e-demo.ps1 -NoBuild`: 45 / 45.
 Not verified live: no E2E step clicks `+1 min` or holds a lease across an idle period with the real app, and the
 RDP-disconnect scenario wasn't reproduced by hand.
+
+## Unrestricted lease applies to everything it should (2026-12-04)
+
+Operator report: with an unrestricted lease active, every label in a long labelling job still asked for approval
+(on another machine, so its audit log wasn't available). By design, a lease already allows every risk level, Critical
+included, so the lease wasn't matching those actions. Fixed every way a lease could silently miss:
+- the profile's allowed origins were checked a second time in `LeaseService.FindCovering`, so actions on pages without
+  a web origin (`about:blank`, a new tab, no origin) weren't covered. Policy step 3 already enforces them; the second
+  check is gone. Origins typed into the lease still narrow it.
+- the lease was for one agent, picked by the dialog (the connected one, else the first). Another paired identity doing
+  the work (CLI slot vs MCP) got nothing. New "All paired agents" option, now the default (`LeaseService.AllAgents`).
+- a Global lease listed the profiles that existed when it was granted; it now covers any profile.
+- the earlier idle-revocation fix (above) is in this build too. If the other machine runs an older build, that alone
+  can explain it.
+- when a prompt does happen during a lease, its reason now says why the lease didn't apply.
+
+Verified by unit tests: Critical (script), High (Delete), Unknown-risk controls, fills and origin-less pages all allowed
+under a lease in an Unknown environment, while `file:` is still denied; an all-agents global lease covers two
+identities and a profile created later; the missed-lease reason names the other agent. UI test: the dialog defaults to
+all agents. Not reproduced on the operator's machine.
 
 ## Unsupported capabilities
 

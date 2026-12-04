@@ -142,7 +142,7 @@ public sealed class HelpWindow : Window
             "Read Only: observation and safe navigation only.",
             "Supervised (default after every restart): Medium and above ask first.",
             "Trusted: routine typing and clicks run without asking; High, Unknown and destructive actions still ask.",
-            "Unrestricted…: a time-boxed lease for one agent, with a red banner while it's active. Organisational restrictions still apply. It lasts for the time you chose, even while the agent is idle. Each click on +1 min adds a minute. Restore Safety Gates ends it."),
+            "Unrestricted…: a time-boxed lease for one agent, with a red banner while it's active. Organisational restrictions still apply. It applies to every risk level, Critical included, and by default to every paired agent. It lasts for the time you chose, even while the agent is idle. If something still asks during a lease, the card says why the lease didn't apply. Each click on +1 min adds a minute. Restore Safety Gates ends it."),
         H2("Emergency stop"),
         P("Ctrl+Shift+X, Pause, the EMERGENCY STOP button or the tray icon's menu. Stops everything, cancels waiting actions and ends leases and temporary grants. Resume returns to Supervised."));
 

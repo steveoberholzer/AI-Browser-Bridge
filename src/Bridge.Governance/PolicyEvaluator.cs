@@ -60,13 +60,16 @@ public sealed class PolicyEvaluator(RuleSet rules, LeaseService leases) : IPolic
         trail.Add("3 scope/profile/origin: in scope");
 
         // 4. Valid override lease
-        var lease = leases.FindCovering(ctx.Agent.Id, ctx.Profile.Id, ctx.Tab?.TabId, ctx.TargetOrigin, ctx.Profile.AllowedOrigins, ctx.Task?.Id);
+        // Any risk level, Critical included: the operator granted it. Only steps 1-3 (stop, revocation, org restrictions,
+        // profile scope) come before it.
+        var lease = leases.FindCovering(ctx.Agent.Id, ctx.Profile.Id, ctx.Tab?.TabId, ctx.TargetOrigin, ctx.Task?.Id, out var leaseMiss);
         if (lease is not null)
         {
             trail.Add($"4 lease {lease.Id}: ALLOW (unrestricted, risk {risk})");
             return new PolicyDecision { Effect = PolicyEffect.Allow, Risk = risk, Reason = $"Unrestricted lease {lease.Id} ({riskReason})", LeaseId = lease.Id, Trail = trail };
         }
-        trail.Add("4 lease: none");
+        trail.Add(leaseMiss is null ? "4 lease: none" : $"4 lease: none ({leaseMiss})");
+        if (leaseMiss is not null) riskReason += $". Note: {leaseMiss}";
 
         // 5. Explicit deny
         var matching = rules.Matching(ctx);

@@ -321,8 +321,71 @@ public class LeaseTests : IDisposable
         _t.Profiles.Save(open);
         _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [open.Id], Acknowledged = true }, "op");
         foreach (var origin in new[] { "https://www.example.org", "http://intranet:8080", "https://a.b.c.contoso.com" })
-            Assert.NotNull(_t.Runtime.Leases.FindCovering(agent.Id, open.Id, "tab-1", origin, open.AllowedOrigins, null));
-        Assert.Null(_t.Runtime.Leases.FindCovering(agent.Id, open.Id, "tab-1", "file:", open.AllowedOrigins, null));
+            Assert.NotNull(_t.Runtime.Leases.FindCovering(agent.Id, open.Id, "tab-1", origin, null, out _));
+    }
+
+    [Fact]
+    public void Lease_honours_every_risk_level_including_critical()
+    {
+        // Unknown environment: risks are raised, and the operator's lease must still win.
+        using var t = new TestRuntime(EnvironmentKind.Unknown);
+        var (agent, _) = t.PairAgent();
+        var task = t.Runtime.Tasks.Begin(agent, "label everything", t.Profile.Id, null, null);
+        t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = agent, ProfileIds = [t.Profile.Id], Acknowledged = true, TypedConfirmation = "UNRESTRICTED" }, "op");
+        PolicyContext C(ActionType type, ElementInfo? el = null, string? origin = "http://127.0.0.1:5199") => new()
+        {
+            Agent = agent, Task = task, Type = type, Action = new BrowserActionRequest { Type = type, Script = type == ActionType.ExecuteScript ? "1" : null },
+            Profile = t.Profile, ProfileConfirmed = true, Tab = t.Browser.GetTab("tab-1"), Element = el, TargetOrigin = origin, Mode = OperatingMode.Supervised,
+        };
+        var critical = new[]
+        {
+            C(ActionType.ExecuteScript),
+            C(ActionType.Click, new ElementInfo { Ref = "x", Tag = "button", Role = "button", Name = "Delete label" }),
+            C(ActionType.Click, new ElementInfo { Ref = "x", Tag = "div", Role = "generic", Name = "weird control" }), // Unknown risk
+            C(ActionType.Fill, new ElementInfo { Ref = "x", Tag = "input", Name = "Label" }),
+            C(ActionType.Click, new ElementInfo { Ref = "x", Tag = "button", Name = "Apply label" }, origin: "about:"), // page without a web origin
+            C(ActionType.Click, new ElementInfo { Ref = "x", Tag = "button", Name = "Apply label" }, origin: null),
+        };
+        foreach (var ctx in critical)
+        {
+            var d = t.Runtime.Policy.Evaluate(ctx);
+            Assert.True(d.Effect == PolicyEffect.Allow, $"{ctx.Type} {ctx.Element?.Name} @ {ctx.TargetOrigin}: {d.Effect} {d.Reason}");
+            Assert.NotNull(d.LeaseId);
+        }
+        Assert.Contains(t.Runtime.Policy.Evaluate(critical[0]).Risk, new[] { RiskLevel.Critical });
+        // Org restrictions and non-web schemes still win over a lease.
+        Assert.Equal(PolicyEffect.Deny, t.Runtime.Policy.Evaluate(C(ActionType.Navigate) with { Action = new BrowserActionRequest { Type = ActionType.Navigate, Url = "file:///c:/x" }, TargetOrigin = "file:" }).Effect);
+    }
+
+    [Fact]
+    public void All_agents_lease_covers_every_paired_agent_and_global_covers_later_profiles()
+    {
+        var (a, _) = _t.PairAgent("claude-cli");
+        var (b, _) = _t.PairAgent("claude-mcp");
+        _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = a, AllAgents = true, Global = true, Acknowledged = true, TypedConfirmation = "UNRESTRICTED" }, "op");
+        Assert.NotNull(_t.Runtime.Leases.FindCovering(a.Id, _t.Profile.Id, "tab-1", "http://127.0.0.1:5199", null, out _));
+        Assert.NotNull(_t.Runtime.Leases.FindCovering(b.Id, _t.Profile.Id, "tab-1", "http://127.0.0.1:5199", null, out _));
+        Assert.NotNull(_t.Runtime.Leases.FindCovering(b.Id, "profile-created-later", "tab-9", "https://x.example", null, out _));
+        // A revoked agent is still refused: policy step 1 comes before the lease.
+        _t.Runtime.Agents.Revoke(b.Id, "op");
+        Assert.Single(_t.Runtime.Leases.Active); // revoking one agent doesn't end an all-agents lease
+    }
+
+    [Fact]
+    public void A_prompt_during_a_lease_says_why_the_lease_did_not_apply()
+    {
+        var (other, _) = _t.PairAgent("codex");
+        var (me, _) = _t.PairAgent("claude");
+        var task = _t.Runtime.Tasks.Begin(me, "x", _t.Profile.Id, null, null);
+        _t.Runtime.Leases.Grant(new LeaseGrantRequest { Agent = other, ProfileIds = [_t.Profile.Id], Acknowledged = true }, "op");
+        var d = _t.Runtime.Policy.Evaluate(new PolicyContext
+        {
+            Agent = me, Task = task, Type = ActionType.Click, Action = new BrowserActionRequest { Type = ActionType.Click },
+            Profile = _t.Profile, ProfileConfirmed = true, Tab = _t.Browser.GetTab("tab-1"), TargetOrigin = "http://127.0.0.1:5199",
+            Element = new ElementInfo { Ref = "x", Tag = "button", Name = "Delete" }, Mode = OperatingMode.Supervised,
+        });
+        Assert.Equal(PolicyEffect.RequireApproval, d.Effect);
+        Assert.Contains("granted to agent 'codex'", d.Reason);
     }
 
     [Fact]

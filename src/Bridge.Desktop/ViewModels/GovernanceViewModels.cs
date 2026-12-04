@@ -128,7 +128,7 @@ public sealed partial class GovernanceViewModel : ObservableObject
         foreach (var l in active) Leases.Add(l);
         IsUnrestrictedActive = active.Count > 0;
         UnrestrictedBannerText = active.Count == 0 ? "" : string.Join("   |   ", active.Select(l =>
-            $"UNRESTRICTED: agent '{l.AgentName}' may create, delete, deploy and run raw script/CDP without prompts on {(l.Global ? "ALL paired profiles" : string.Join(", ", l.ProfileIds.Select(id => _rt.Profiles.Get(id)?.DisplayName ?? id)))}" +
+            $"UNRESTRICTED: {(l.AgentId == LeaseService.AllAgents ? "all paired agents" : $"agent '{l.AgentName}'")} may create, delete, deploy and run raw script/CDP without prompts on {(l.Global ? "ALL paired profiles" : string.Join(", ", l.ProfileIds.Select(id => _rt.Profiles.Get(id)?.DisplayName ?? id)))}" +
             $"{(l.TabIds.Count > 0 ? $" (tabs {string.Join(",", l.TabIds)})" : "")}{(l.OriginPatterns.Count > 0 ? $" origins {string.Join(",", l.OriginPatterns)}" : "")}"));
         PendingApprovalCount = Approvals.Count;
         Tick();
@@ -363,11 +363,16 @@ public sealed partial class UnrestrictedViewModel : ObservableObject
         _rt = rt;
         _operator = operatorIdentity;
         _currentTabId = currentTabId;
-        Agents = rt.Agents.Agents.Where(a => !a.IsRevoked).ToList();
-        _selectedAgent = Agents.FirstOrDefault(a => rt.Agents.IsConnected(a.Id)) ?? Agents.FirstOrDefault();
+        var paired = rt.Agents.Agents.Where(a => !a.IsRevoked).ToList();
+        // "All paired agents" is the default: a lease for one agent silently does nothing when a different paired
+        // identity (CLI slot vs MCP, Claude vs Codex) is the one doing the work.
+        Agents = paired.Count == 0 ? [] : [AllAgentsOption, .. paired];
+        _selectedAgent = Agents.FirstOrDefault();
         _selectedDuration = Durations[0];
         UpdateTasks();
     }
+
+    public static readonly AgentIdentity AllAgentsOption = new() { Id = LeaseService.AllAgents, Name = "All paired agents (recommended)", TokenHash = "-" };
 
     public IReadOnlyList<AgentIdentity> Agents { get; }
     public IReadOnlyList<DurationOption> Durations { get; } =
@@ -421,7 +426,7 @@ public sealed partial class UnrestrictedViewModel : ObservableObject
     {
         Tasks.Clear();
         if (SelectedAgent is null) return;
-        foreach (var t in _rt.Tasks.Active.Where(t => t.AgentId == SelectedAgent.Id)) Tasks.Add(t);
+        foreach (var t in _rt.Tasks.Active.Where(t => SelectedAgent.Id == LeaseService.AllAgents || t.AgentId == SelectedAgent.Id)) Tasks.Add(t);
         SelectedTask = Tasks.FirstOrDefault();
     }
 
@@ -451,7 +456,7 @@ public sealed partial class UnrestrictedViewModel : ObservableObject
             var origins = ExtraOrigins.Split([',', '\n', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
             return _rt.Leases.Grant(new LeaseGrantRequest
             {
-                Agent = SelectedAgent!, Global = Global, ProfileIds = Profile is null ? [] : [Profile.Id],
+                Agent = SelectedAgent!, AllAgents = SelectedAgent!.Id == LeaseService.AllAgents, Global = Global, ProfileIds = Profile is null ? [] : [Profile.Id],
                 TabIds = CurrentTabOnly && _currentTabId is not null ? [_currentTabId] : [], OriginPatterns = origins,
                 DurationKind = SelectedDuration.Kind, Duration = SelectedDuration.Duration, TaskId = SelectedTask?.Id,
                 Acknowledged = Acknowledged, TypedConfirmation = TypedConfirmation,

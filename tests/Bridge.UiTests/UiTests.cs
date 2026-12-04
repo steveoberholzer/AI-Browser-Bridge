@@ -207,7 +207,8 @@ public class UnrestrictedUiTests : IDisposable
         vm.Grant();
         gov.Refresh();
         Assert.True(gov.IsUnrestrictedActive);
-        Assert.Contains("lease-agent", gov.UnrestrictedBannerText);
+        Assert.Same(UnrestrictedViewModel.AllAgentsOption, vm.SelectedAgent); // default: every paired agent
+        Assert.Contains("all paired agents", gov.UnrestrictedBannerText);
         Assert.Contains("expires in 15:00", gov.LeaseCountdown);
         _t.Clock.Advance(TimeSpan.FromMinutes(5));
         gov.Tick();

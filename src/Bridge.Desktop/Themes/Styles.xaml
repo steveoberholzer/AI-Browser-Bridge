@@ -612,6 +612,51 @@
     </Setter>
   </Style>
 
+  <!-- ===================== Expander ===================== -->
+  <!-- Without this the Windows default sets ControlText (black) as Foreground, and everything inside inherits it:
+       black on black in the dark theme. The header is a chevron + text in theme colours. -->
+  <Style TargetType="Expander">
+    <Setter Property="Foreground" Value="{DynamicResource Fg}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Expander">
+          <DockPanel Background="{TemplateBinding Background}">
+            <ToggleButton x:Name="HeaderToggle" DockPanel.Dock="Top" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                          Foreground="{TemplateBinding Foreground}" FocusVisualStyle="{StaticResource FocusRing}" Cursor="Hand"
+                          AutomationProperties.Name="{TemplateBinding Header}">
+              <ToggleButton.Template>
+                <ControlTemplate TargetType="ToggleButton">
+                  <Border x:Name="Bd" Background="Transparent" CornerRadius="5" Padding="4,4">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock x:Name="Chevron" Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="10" Margin="0,0,8,0" Foreground="{DynamicResource SubtleFg}" />
+                      <ContentPresenter Content="{Binding Header, RelativeSource={RelativeSource AncestorType=Expander}}" VerticalAlignment="Center"
+                                        TextElement.FontWeight="SemiBold" TextElement.Foreground="{DynamicResource Fg}" />
+                    </StackPanel>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="Chevron" Property="Text" Value="&#xE70D;" />
+                    </Trigger>
+                    <Trigger Property="IsMouseOver" Value="True">
+                      <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverOverlay}" />
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </ToggleButton.Template>
+            </ToggleButton>
+            <ContentPresenter x:Name="Body" Margin="18,2,0,0" Visibility="Collapsed" />
+          </DockPanel>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsExpanded" Value="True">
+              <Setter TargetName="Body" Property="Visibility" Value="Visible" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <!-- ===================== Containers ===================== -->
   <Style x:Key="Card" TargetType="Border">
     <Setter Property="Background" Value="{DynamicResource CardBg}" />

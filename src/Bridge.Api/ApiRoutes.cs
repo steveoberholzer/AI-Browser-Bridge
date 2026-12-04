@@ -86,7 +86,7 @@ public static class ApiRoutes
             var agent = ctx.Agent();
             var gov = s.Governance;
             var profile = gov.Profile;
-            var lease = s.Leases.Active.FirstOrDefault(l => l.AgentId == agent.Id && (profile is null || l.ProfileIds.Contains(profile.Id)));
+            var lease = s.Leases.Active.FirstOrDefault(l => (l.AgentId == agent.Id || l.AgentId == LeaseService.AllAgents) && (profile is null || l.Global || l.ProfileIds.Contains(profile.Id)));
             var tabs = agent.Scopes.Contains(AgentScopes.BrowserRead) ? s.Browser.GetTabs().Select(t => SafeTab(t, profile)).ToList() : [];
             return ApiResults.Ok(ctx, new
             {

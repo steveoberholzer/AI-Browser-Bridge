@@ -60,7 +60,7 @@ public sealed class BridgeRuntime : IDisposable
 
     private void OnAgentDisconnected(object? sender, AgentIdentity agent)
     {
-        var held = Leases.Active.Count(l => l.AgentId == agent.Id);
+        var held = Leases.Active.Count(l => l.AgentId == agent.Id || l.AgentId == LeaseService.AllAgents);
         Operator.PostSystem(held == 0
             ? $"Agent '{agent.Name}' disconnected or idle."
             : $"Agent '{agent.Name}' is idle. Its unrestricted lease stays active until it ends or you restore the safety gates.", agentId: agent.Id);

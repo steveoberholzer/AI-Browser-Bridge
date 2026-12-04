@@ -121,6 +121,16 @@ with steps to reproduce against the local test site.
   task end (task leases), revoking the agent's pairing, and app exit. This reads the specification's "revoke on
   disconnect" as revoking the pairing, because idleness can't be told apart from a disconnect over a stateless CLI.
   Reconnecting after idleness still drops Trusted mode back to Supervised; a lease isn't affected by that.
+- **A lease covers every risk level, Critical included.** Only the emergency stop, a revoked pairing, organisational
+  restrictions, non-web schemes and the profile's allowed origins come before it. It no longer re-checks the address
+  against the profile's allowed origins itself (policy step 3 already does), because that made pages without a web
+  origin (`about:blank`, a new tab) fall through to a prompt.
+- **All paired agents.** The dialog's default is a lease for every paired agent. A lease for one agent did nothing when
+  a different paired identity (a CLI token slot, the MCP server, another tool) did the work, and nothing said so.
+  Revoking one agent doesn't end an all-agents lease; that agent is still refused by policy step 1.
+- **Prompts explain a missed lease.** If an action asks for approval while a lease is active, the approval reason and
+  the policy trail say why the lease didn't apply (other agent, other tab, other task, other profile, origins typed
+  into the lease).
 - **`+1 min`.** Each click on the banner adds one minute to every active timed lease. It's audited (`lease.extended`)
   and published to the agent as an event. An expired or revoked lease can't be revived.
 - **Open profiles.** A profile whose allowed origins are `https://*` and `http://*` (the "Open (any website)"
